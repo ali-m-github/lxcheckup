@@ -1,0 +1,1824 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LX CheckUp — Order Inspector</title>
+<style>
+/* ── PDF report modal (print-only) ─────── */
+/* force light color-scheme so browser dark mode can't invert this view */
+#pdfModal{position:fixed;inset:0;z-index:200;display:none;overflow:auto;background:#fff;color:#111;
+  color-scheme:light}
+#pdfModal.show{display:block}
+.pdf-bar{position:sticky;top:0;display:flex;gap:10px;align-items:center;padding:12px 18px;
+  background:#f1f4fa;border-bottom:1px solid #d5dce8}
+.pdf-bar .btn{padding:9px 16px;font-size:13.5px}
+.pdf-bar .hint{font-size:12.5px;color:#5a6a84}
+.pdf-doc{max-width:1100px;margin:0 auto;padding:26px 30px 60px}
+.pdf-doc h1{font-size:21px;margin:0 0 4px}
+.pdf-doc .sub{font-size:12.5px;color:#5a6a84;margin-bottom:16px}
+.pdf-doc table{width:100%;border-collapse:collapse;font-size:11px;min-width:0}
+.pdf-doc th{background:#eef2f9;text-align:left;padding:6px 7px;border:1px solid #c9d3e3;
+  font-size:10px;text-transform:uppercase;letter-spacing:.05em;color:#3c4a63}
+.pdf-doc td{padding:5px 7px;border:1px solid #d9e0ec;vertical-align:top}
+.pdf-doc td.num{text-align:right;font-variant-numeric:tabular-nums}
+.pdf-doc tr:nth-child(even) td{background:#f7f9fd}
+.pdf-doc .tot td{font-weight:700;background:#eef2f9}
+@media print{
+  body *{visibility:hidden}
+  #pdfModal,#pdfModal *{visibility:visible}
+  #pdfModal{position:absolute;inset:auto 0 0 0;overflow:visible;background:#fff}
+  .pdf-bar{display:none}
+  @page{size:A4 landscape;margin:10mm}
+}
+</style>
+<style>
+:root{
+  --bg:#0b0e14; --bg2:#11151f; --card:#151a26; --card2:#1a2130;
+  --line:#232c3f; --line2:#2e3a52;
+  --ink:#e8edf7; --ink2:#9aa7bd; --ink3:#61708a;
+  --accent:#4f8cff; --accent2:#7c5cff; --ok:#2fd28a; --warn:#ffb648; --hot:#ff5d73;
+  --grad:linear-gradient(135deg,#4f8cff 0%,#7c5cff 55%,#b44cff 100%);
+  --r:14px; --r-sm:9px;
+  --shadow:0 10px 30px rgba(0,0,0,.45);
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{
+  background:
+    radial-gradient(1200px 500px at 85% -10%, rgba(124,92,255,.14), transparent 60%),
+    radial-gradient(900px 420px at -10% 0%, rgba(79,140,255,.12), transparent 55%),
+    var(--bg);
+  color:var(--ink);
+  font:15px/1.55 "Inter",system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;
+  min-height:100vh;
+}
+a{color:var(--accent)}
+.wrap{max-width:1420px;margin:0 auto;padding:0 22px 60px}
+
+/* ── header ─────────────────────────────── */
+header{
+  display:flex;align-items:center;gap:14px;flex-wrap:wrap;
+  padding:20px 0 14px;
+}
+.logo{width:44px;height:44px;border-radius:12px;background:var(--grad);
+  display:grid;place-items:center;font-weight:800;font-size:19px;color:#fff;
+  box-shadow:0 6px 18px rgba(92,92,255,.35)}
+.brand h1{margin:0;font-size:21px;letter-spacing:.3px}
+.brand small{color:var(--ink2);font-size:12.5px}
+.spacer{flex:1}
+.status-chip{display:inline-flex;align-items:center;gap:8px;padding:7px 13px;
+  border:1px solid var(--line);border-radius:99px;background:var(--card);
+  font-size:12.5px;color:var(--ink2)}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--ink3)}
+.dot.ok{background:var(--ok);box-shadow:0 0 8px var(--ok)}
+.dot.bad{background:var(--hot);box-shadow:0 0 8px var(--hot)}
+
+/* ── cards / filters ────────────────────── */
+.card{background:linear-gradient(180deg,var(--card),var(--bg2));
+  border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--shadow)}
+.filters{padding:20px;display:grid;gap:16px;
+  grid-template-columns:minmax(150px,1fr) minmax(150px,1fr) minmax(220px,1.3fr) minmax(220px,1.3fr) minmax(190px,1fr) auto;
+  align-items:end}
+.field label{display:block;font-size:11.5px;text-transform:uppercase;
+  letter-spacing:.09em;color:var(--ink3);margin:0 0 7px 2px;font-weight:600}
+input[type=date],input[type=text],select{
+  width:100%;padding:11px 13px;border-radius:var(--r-sm);border:1px solid var(--line2);
+  background:var(--bg);color:var(--ink);font:inherit;outline:none;transition:border .15s, box-shadow .15s}
+input:focus,select:focus{border-color:var(--accent);box-shadow:0 0 0 3px rgba(79,140,255,.18)}
+input[type=date]{color-scheme:dark}
+select{cursor:pointer}
+select optgroup{background:var(--card2);color:var(--ink3)}
+select option{background:var(--card);color:var(--ink)}
+
+/* seller combobox */
+.combo{position:relative}
+.combo-list{position:absolute;z-index:40;top:calc(100% + 6px);left:0;right:0;max-height:280px;
+  overflow:auto;background:var(--card2);border:1px solid var(--line2);border-radius:var(--r-sm);
+  box-shadow:var(--shadow);display:none}
+.combo-list.open{display:block}
+.combo-item{padding:10px 13px;cursor:pointer;display:flex;gap:10px;align-items:baseline}
+.combo-item:hover,.combo-item.hl{background:rgba(79,140,255,.14)}
+.combo-item b{font-family:var(--mono);font-size:13px;color:var(--accent)}
+.combo-item span{color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.combo-empty{padding:11px 13px;color:var(--ink3);font-size:13px}
+
+.preset-row{display:flex;gap:8px;flex-wrap:wrap;margin:2px 0 0}
+.preset{font-size:12px;padding:5px 11px;border-radius:99px;border:1px solid var(--line2);
+  background:transparent;color:var(--ink2);cursor:pointer;transition:all .15s}
+.preset:hover{border-color:var(--accent);color:var(--accent)}
+.preset.on{background:rgba(79,140,255,.16);border-color:var(--accent);color:var(--accent)}
+
+.btn{display:inline-flex;align-items:center;gap:9px;justify-content:center;
+  padding:12px 22px;border:0;border-radius:var(--r-sm);cursor:pointer;font:inherit;font-weight:600;
+  background:var(--grad);color:#fff;box-shadow:0 6px 18px rgba(92,92,255,.32);transition:transform .12s, filter .15s}
+.btn:hover{filter:brightness(1.08);transform:translateY(-1px)}
+.btn:disabled{opacity:.55;cursor:not-allowed;transform:none}
+.btn.ghost{background:transparent;border:1px solid var(--line2);color:var(--ink2);box-shadow:none}
+.btn.ghost:hover{border-color:var(--accent);color:var(--accent)}
+
+/* selected seller / driver pill */
+.sel-pill{display:none;align-items:center;gap:8px;margin-top:8px;padding:6px 8px 6px 12px;
+  border-radius:99px;font-size:12.5px;width:fit-content;max-width:100%}
+.sel-pill.show{display:inline-flex}
+.sel-pill b{font-family:var(--mono)}
+.sel-pill button{border:0;background:transparent;color:var(--ink2);cursor:pointer;font-size:15px;padding:0 4px}
+.sel-pill.seller{background:rgba(79,140,255,.15);border:1px solid rgba(79,140,255,.5)}
+.sel-pill.seller button:hover{color:var(--hot)}
+.sel-pill.driver{background:rgba(47,210,138,.13);border:1px solid rgba(47,210,138,.45)}
+.sel-pill.driver b{color:#7de8b5}
+.sel-pill.driver button:hover{color:var(--hot)}
+/* driver combo reuses .combo-item styles; give it a distinct open list id */
+#driverComboList.combo-list{max-height:280px}
+
+/* ── driver-stage checkbox panel (own full-width row in the filter grid) ── */
+.stage-box{grid-column:1/-1;border:1px solid var(--line);border-radius:var(--r-sm);
+  background:rgba(0,0,0,.18);padding:12px 14px 13px}
+.stage-box .lbl{font-size:11.5px;text-transform:uppercase;letter-spacing:.09em;
+  color:var(--ink3);font-weight:600;margin:0 0 10px 2px}
+.stage-box .lbl .dim{text-transform:none;letter-spacing:0;font-weight:400}
+.stage-grid{display:flex;flex-wrap:wrap;gap:9px 20px}
+.stage-opt{display:inline-flex;align-items:center;gap:7px;font-size:13px;color:var(--ink2);
+  cursor:pointer;user-select:none;white-space:nowrap}
+.stage-opt:hover{color:var(--ink)}
+.stage-opt input{width:15px;height:15px;accent-color:var(--accent);cursor:pointer;margin:0}
+
+/* ── stats ──────────────────────────────── */
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:14px;margin:22px 0}
+.stat{padding:16px 18px;position:relative;overflow:hidden}
+.stat::after{content:"";position:absolute;inset:0 0 auto auto;width:70px;height:70px;
+  background:radial-gradient(circle at top right, rgba(79,140,255,.18), transparent 70%)}
+.stat .k{font-size:11.5px;text-transform:uppercase;letter-spacing:.09em;color:var(--ink3);font-weight:600}
+.stat .v{font-size:25px;font-weight:700;margin-top:5px;font-variant-numeric:tabular-nums}
+.stat .v small{font-size:13px;color:var(--ink2);font-weight:500}
+.stat.usd .v{color:var(--ok)} .stat.ll .v{color:var(--warn)}
+
+/* ── toolbar ────────────────────────────── */
+.toolbar{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin:0 0 14px}
+.search-box{position:relative;flex:1;min-width:260px;max-width:480px}
+.search-box input{padding-left:38px}
+.search-box svg{position:absolute;left:12px;top:50%;transform:translateY(-50%);opacity:.5}
+.search-count{font-size:13px;color:var(--ink2)}
+.search-count b{color:var(--ink)}
+
+/* ── table ──────────────────────────────── */
+.table-card{overflow:hidden}
+.table-scroll{overflow:auto;max-height:70vh}
+table{width:100%;border-collapse:separate;border-spacing:0;min-width:1080px}
+thead th{position:sticky;top:0;z-index:10;background:#141a27;
+  text-align:left;font-size:11.5px;text-transform:uppercase;letter-spacing:.08em;color:var(--ink3);
+  padding:12px 12px;border-bottom:1px solid var(--line2);cursor:pointer;user-select:none;white-space:nowrap}
+thead th:hover{color:var(--accent)}
+thead th .arr{opacity:.8;font-size:10px}
+tbody td{padding:11px 12px;border-bottom:1px solid var(--line);vertical-align:middle;
+  font-size:13.5px;white-space:nowrap}
+tbody tr.row{cursor:pointer;transition:background .12s}
+tbody tr.row:hover{background:rgba(79,140,255,.07)}
+tbody tr.open{background:rgba(79,140,255,.10)}
+td.mono{font-family:var(--mono);font-size:12.5px}
+td.num{text-align:right;font-variant-numeric:tabular-nums}
+.dim{color:var(--ink2)}
+mark{background:rgba(255,182,72,.35);color:#fff;border-radius:3px;padding:0 2px}
+
+/* selection column */
+th.colSel,td.colSel{width:34px;text-align:center;cursor:default}
+td.colSel input,th.colSel input{width:15px;height:15px;accent-color:var(--accent);cursor:pointer}
+tbody tr.row.sel td{background:rgba(79,140,255,.10)}
+
+.pill{display:inline-block;padding:3px 9px;border-radius:99px;font-size:11px;font-weight:700;
+  letter-spacing:.04em;border:1px solid transparent}
+.pill.loc{background:rgba(79,140,255,.14);color:#8fb4ff;border-color:rgba(79,140,255,.35)}
+.pill.fin{background:rgba(255,182,72,.13);color:#ffcf8a;border-color:rgba(255,182,72,.35)}
+.pill.fin.col{background:rgba(47,210,138,.13);color:#7de8b5;border-color:rgba(47,210,138,.4)}
+.pill.fin.bad{background:rgba(255,93,115,.13);color:#ff97a6;border-color:rgba(255,93,115,.4)}
+
+/* detail row */
+tr.detail{display:none}
+tr.detail.show{display:table-row}
+tr.detail td{background:#10151f;padding:0;border-bottom:2px solid var(--accent)}
+.detail-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px 22px;padding:18px 20px}
+.dfield .k{font-size:10.5px;text-transform:uppercase;letter-spacing:.08em;color:var(--ink3)}
+.dfield .v{margin-top:2px;font-size:13.5px;word-break:break-word}
+.dfield .v.wide{grid-column:1/-1;white-space:pre-wrap}
+
+/* states */
+.empty{padding:60px 20px;text-align:center;color:var(--ink2)}
+.empty .big{font-size:38px;margin-bottom:8px}
+.err{padding:14px 16px;border:1px solid rgba(255,93,115,.5);background:rgba(255,93,115,.1);
+  border-radius:var(--r-sm);color:#ffb3be;margin:14px 0;font-size:13.5px;display:none}
+.err.show{display:block}
+.progress{height:3px;background:var(--line);border-radius:2px;overflow:hidden;margin:14px 0 0;display:none}
+.progress.show{display:block}
+.progress i{display:block;height:100%;width:30%;background:var(--grad);animation:slide 1.1s infinite}
+@keyframes slide{0%{transform:translateX(-100%)}100%{transform:translateX(360%)}}
+
+.loadmore{padding:16px;text-align:center;border-top:1px solid var(--line)}
+.pager-inner{display:flex;align-items:center;gap:16px;flex-wrap:wrap;justify-content:space-between;text-align:left}
+.rowsSel{font-size:12.5px;color:var(--ink2);display:inline-flex;gap:8px;align-items:center}
+.rowsSel select{background:var(--bg);color:var(--ink);border:1px solid var(--line2);border-radius:7px;padding:6px 9px;font:inherit}
+.pager-btns{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.pg{min-width:34px;padding:7px 10px;border-radius:8px;border:1px solid var(--line2);background:transparent;color:var(--ink2);cursor:pointer;font:inherit;font-size:13px}
+.pg:hover{border-color:var(--accent);color:var(--accent)}
+.pg.on{background:rgba(79,140,255,.16);border-color:var(--accent);color:var(--accent);font-weight:700}
+.pg:disabled{opacity:.4;cursor:not-allowed}
+.pg.gap{border:0;cursor:default;color:var(--ink3)}
+.loadStatus{font-size:12.5px;color:var(--ink3)}
+.noteIco{margin-left:7px;width:20px;height:20px;padding:0;border-radius:6px;cursor:pointer;
+  border:1px solid var(--line2);background:rgba(255,182,72,.10);color:#ffcf8a;font-size:11px;line-height:1;vertical-align:1px}
+.noteIco:hover{border-color:var(--warn);color:#fff}
+/* ── PDF order matcher modal (read-only import) ─── */
+#pdfOrderModal{position:fixed;inset:0;z-index:130;display:grid;place-items:center;
+  background:rgba(5,8,14,.66);backdrop-filter:blur(3px)}
+#pdfOrderModal .dbox{width:min(1060px,calc(100vw - 30px));max-height:88vh;overflow:auto;
+  background:var(--card2);border:1px solid var(--line2);border-radius:var(--r);
+  box-shadow:var(--shadow);padding:18px 20px}
+.po-sum{display:flex;gap:10px;flex-wrap:wrap;margin:10px 0 4px}
+.po-sum .chip{font-size:12px;padding:5px 11px;border-radius:99px;border:1px solid var(--line2);color:var(--ink2)}
+.po-sum .chip b{color:var(--ink)}
+.po-sum .chip.ok{border-color:rgba(47,210,138,.45);color:#7de8b5}
+.po-sum .chip.bad{border-color:rgba(255,93,115,.45);color:#ff97a6}
+.po-sum .chip.warn{border-color:rgba(255,182,72,.45);color:#ffcf8a}
+.po-sec{font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:var(--ink3);
+  font-weight:600;margin:16px 0 6px}
+.po-table{width:100%;border-collapse:collapse;font-size:12px}
+.po-table th{text-align:left;color:var(--ink3);font-size:10px;text-transform:uppercase;letter-spacing:.06em;
+  padding:5px 7px;border-bottom:1px solid var(--line2);white-space:nowrap}
+.po-table td{padding:5px 7px;border-bottom:1px solid var(--line);vertical-align:top}
+.po-table td.num{text-align:right;font-variant-numeric:tabular-nums}
+.po-table tr.multi td{background:rgba(255,182,72,.07)}
+.po-arrow{color:var(--ink3);padding:0 4px}
+.po-raw{font-family:var(--mono);font-size:10.5px;color:var(--ink3);word-break:break-all;display:none}
+#pdfOrderModal.showraw .po-raw{display:block}
+.po-note{font-size:12px;color:var(--ink2);margin-top:10px}
+/* ── deliver modal ─────────────────────── */
+#deliverModal{position:fixed;inset:0;z-index:120;display:grid;place-items:center;
+  background:rgba(5,8,14,.66);backdrop-filter:blur(3px)}
+#deliverModal .dbox{width:min(560px,calc(100vw - 30px));max-height:86vh;overflow:auto;
+  background:var(--card2);border:1px solid var(--line2);border-radius:var(--r);
+  box-shadow:var(--shadow);padding:18px 20px}
+.dhead{font-size:15px;font-weight:700;margin-bottom:12px}
+.dbody{font-size:13.5px;color:var(--ink2);margin:6px 0}
+.dlist{font-size:13px;color:var(--ink);background:rgba(0,0,0,.22);border:1px solid var(--line);
+  border-radius:8px;padding:9px 12px;max-height:130px;overflow:auto;font-family:var(--mono)}
+.dtag{font-size:10.5px;padding:2px 7px;border-radius:99px;background:rgba(255,182,72,.15);color:#ffcf8a;
+  font-family:inherit;letter-spacing:.03em}
+.dtag.ok{background:rgba(47,210,138,.13);color:#7de8b5}
+.dwarn{font-size:12.5px;color:#ffb3be;background:rgba(255,93,115,.09);border:1px solid rgba(255,93,115,.4);
+  border-radius:8px;padding:9px 12px;margin-bottom:10px}
+.derr{font-size:12.5px;color:#ffb3be;background:rgba(255,93,115,.09);border:1px solid rgba(255,93,115,.4);
+  border-radius:8px;padding:8px 12px;margin-top:10px}
+.dbtns{display:flex;gap:9px;flex-wrap:wrap;align-items:center;margin-top:14px}
+.dbtns .btn{padding:10px 16px;font-size:13px}
+.dstat{font-size:12.5px;color:var(--ink2)}
+.dresult{margin-top:12px}
+.dtable{width:100%;border-collapse:collapse;font-size:12.5px}
+.dtable th{text-align:left;color:var(--ink3);font-size:10.5px;text-transform:uppercase;letter-spacing:.06em;
+  padding:5px 7px;border-bottom:1px solid var(--line2)}
+.dtable td{padding:5px 7px;border-bottom:1px solid var(--line)}
+.dtable td.ok{color:#7de8b5}
+.dtable td.err{color:#ff97a6}
+.notes-pop{position:fixed;z-index:60;width:360px;max-width:calc(100vw - 20px);
+  background:var(--card2);border:1px solid var(--line2);border-radius:10px;
+  box-shadow:var(--shadow);padding:12px 14px}
+.np-head{font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--ink3);margin-bottom:6px}
+.np-head b{color:var(--accent)}
+.np-body{font-size:13.5px;color:var(--ink);white-space:pre-wrap;word-break:break-word;max-height:240px;overflow:auto}
+
+footer{margin-top:34px;text-align:center;color:var(--ink3);font-size:12.5px}
+@media (max-width:900px){.filters{grid-template-columns:1fr 1fr}.filters .search-box{grid-column:1/-1}}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <div class="logo">LX</div>
+  <div class="brand">
+    <h1>LX CheckUp</h1>
+    <small>Libanex order inspector — date range · seller · driver · stage filter · full-column search</small>
+  </div>
+  <div class="spacer"></div>
+  <div class="status-chip" id="apiChip"><span class="dot" id="apiDot"></span><span id="apiTxt">checking API…</span></div>
+</header>
+
+<!-- filters -->
+<section class="card filters">
+  <div class="field">
+    <label for="dateFrom">From</label>
+    <input type="date" id="dateFrom">
+  </div>
+  <div class="field">
+    <label for="dateTo">To</label>
+    <input type="date" id="dateTo">
+  </div>
+  <div class="field">
+    <label for="sellerInput">Seller — pick from list or type Seller ID</label>
+    <div class="combo">
+      <input type="text" id="sellerInput" placeholder="name or seller ID…" autocomplete="off">
+      <div class="combo-list" id="comboList"></div>
+    </div>
+    <div class="preset-row">
+      <button class="preset" data-range="0">Today</button>
+      <button class="preset" data-range="6">Last 7 days</button>
+      <button class="preset" data-range="29">Last 30 days</button>
+      <button class="preset" data-range="month">This month</button>
+    </div>
+    <div class="sel-pill seller" id="sellerPill">
+      Seller <b id="pillId"></b> <span class="dim" id="pillName"></span>
+      <button id="pillClear" title="clear seller filter">✕</button>
+    </div>
+  </div>
+  <div class="field">
+    <label for="driverInput">Driver — pick from list or type Driver ID</label>
+    <div class="combo">
+      <input type="text" id="driverInput" placeholder="name or driver ID…" autocomplete="off">
+      <div class="combo-list" id="driverComboList"></div>
+    </div>
+    <div class="sel-pill driver" id="driverPill">
+      Driver <b id="dpillId"></b> <span class="dim" id="dpillName"></span>
+      <button id="dpillClear" title="clear driver filter">✕</button>
+    </div>
+  </div>
+  <div class="field">
+    <button class="btn" id="goBtn">Fetch orders</button>
+  </div>
+  <div class="stage-box" id="stageBox">
+    <div class="lbl">Driver stage — order status by driver <span class="dim">(tick one or more · none = all stages)</span></div>
+    <div class="stage-grid">
+      <label class="stage-opt"><input type="checkbox" class="stageChk" value="Dr">Assigned to driver (Dr)</label>
+      <label class="stage-opt"><input type="checkbox" class="stageChk" value="Tr">In transit / TR (Tr)</label>
+      <label class="stage-opt"><input type="checkbox" class="stageChk" value="De">Delivered (De)</label>
+      <label class="stage-opt"><input type="checkbox" class="stageChk" value="Re">Returned (Re)</label>
+      <label class="stage-opt"><input type="checkbox" class="stageChk" value="Ba">Back / warehouse return (Ba)</label>
+      <label class="stage-opt"><input type="checkbox" class="stageChk" value="Rc">Returned to CP (Rc)</label>
+      <label class="stage-opt"><input type="checkbox" class="stageChk" value="W">In warehouse (W)</label>
+      <label class="stage-opt"><input type="checkbox" class="stageChk" value="CP">At CP (CP)</label>
+      <label class="stage-opt"><input type="checkbox" class="stageChk" value="__hasdriver">Has any driver assigned</label>
+      <label class="stage-opt"><input type="checkbox" class="stageChk" value="__nodriver">No driver assigned</label>
+    </div>
+  </div>
+</section>
+
+<div class="err" id="errBox"></div>
+<div class="progress" id="progress"><i></i></div>
+
+<!-- stats -->
+<section class="stats">
+  <div class="card stat"><div class="k">Orders matched</div><div class="v" id="stMatched">—</div></div>
+  <div class="card stat"><div class="k">Loaded rows</div><div class="v" id="stLoaded">—</div></div>
+  <div class="card stat usd"><div class="k">Sum amount ($) in view</div><div class="v" id="stUsd">—</div></div>
+  <div class="card stat ll"><div class="k">Sum amount (LL) in view</div><div class="v" id="stLl">—</div></div>
+</section>
+
+<!-- toolbar -->
+<div class="toolbar">
+  <div class="search-box">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+    <input type="text" id="searchInput" placeholder="Search every column… (order id, customer, phone, address, driver, notes…)">
+  </div>
+  <div class="search-count" id="searchCount"></div>
+  <label class="rowsSel">Rows per page
+    <select id="pageSizeSel">
+      <option>50</option><option selected>100</option><option>250</option><option>500</option><option value="0">All</option>
+    </select>
+  </label>
+  <div class="spacer"></div>
+  <span class="search-count" id="selCount"></span>
+  <button class="btn ghost" id="selAllBtn" title="select all rows on this page">Select page</button>
+  <button class="btn ghost" id="selClearBtn" title="clear selection">Clear</button>
+  <button class="btn ghost" id="deliverBtn" title="Mark the selected orders as delivered on Libanex">✓ Deliver</button>
+  <button class="btn ghost" id="pdfBtn" title="Preview the selected orders as a printable report">PDF preview</button>
+  <button class="btn ghost" id="pdfDlBtn" title="Download the selected orders as a PDF file to your PC">⬇ Download PDF</button>
+  <button class="btn ghost" id="csvBtn">Export CSV</button>
+  <button class="btn ghost" id="importPdfBtn" title="Import a Najdi Group “Paid Orders” PDF and compare it with Libanex orders (read-only)">📄 Import PDF</button>
+  <input type="file" id="importPdfInput" accept="application/pdf,.pdf" style="display:none">
+</div>
+
+<!-- table -->
+<section class="card table-card">
+  <div class="table-scroll">
+    <table id="tbl">
+      <thead>
+        <tr>
+          <th class="colSel" title="select / deselect all on this page"><input type="checkbox" id="selAllChk"></th>
+          <th data-k="order_id">Order <span class="arr"></span></th>
+          <th data-k="date_rcvd">Date <span class="arr"></span></th>
+          <th data-k="customer">Customer <span class="arr"></span></th>
+          <th data-k="tel_number">Tel <span class="arr"></span></th>
+          <th data-k="city">City <span class="arr"></span></th>
+          <th data-k="seller_id">Seller <span class="arr"></span></th>
+          <th data-k="driver">Driver <span class="arr"></span></th>
+          <th data-k="location">Loc <span class="arr"></span></th>
+          <th data-k="fin_status">Fin <span class="arr"></span></th>
+          <th data-k="amount" class="num">Amount $ <span class="arr"></span></th>
+          <th data-k="amt_ll" class="num">Amount LL <span class="arr"></span></th>
+          <th data-k="amt_collected" class="num">Coll. $ <span class="arr"></span></th>
+          <th data-k="packages" class="num">Pcs <span class="arr"></span></th>
+        </tr>
+      </thead>
+      <tbody id="tbody"></tbody>
+    </table>
+  </div>
+  <div class="loadmore" id="pagerBox" style="display:none">
+    <div class="pager-inner">
+      <div class="pager-btns" id="pagerBtns"></div>
+      <div class="loadStatus" id="loadStatus"></div>
+    </div>
+  </div>
+  <div class="empty" id="emptyBox"><div class="big">🗂️</div>Pick a date range and press <b>Fetch orders</b>.</div>
+</section>
+
+<footer>LX CheckUp · reads the Libanex internal API (<span id="apiUser"></span>) · <a href="https://libanex.co" target="_blank" rel="noopener">libanex.co</a></footer>
+</div>
+
+<script>
+/* PDF libraries (jsPDF + autoTable): load from local files first, fall back
+   to public CDNs if the local copy is missing. Loaded dynamically so a
+   failure in one source never blocks the rest of the page. */
+(function(){
+  function loadScript(urls, cb){
+    (function next(i){
+      if (i >= urls.length){ cb(false); return; }
+      var s = document.createElement("script");
+      s.src = urls[i];
+      s.onload = function(){ cb(true); };
+      s.onerror = function(){ s.remove(); next(i+1); };
+      document.head.appendChild(s);
+    })(0);
+  }
+  loadScript(["lib/jspdf.umd.min.js",
+              "https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"], function(){
+    loadScript(["lib/jspdf.plugin.autotable.min.js",
+                "https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"], function(){});
+  });
+  /* pdf.js (PDF *reading*, for the Paid Orders importer) + the parser helper */
+  loadScript(["lib/pdf.min.js",
+              "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"], function(){});
+  loadScript(["lib/pdf-order-parser.js"], function(){});
+})();
+</script>
+<script>
+"use strict";
+/* ── state ─────────────────────────────── */
+const S = {
+  rows: [], total: 0, fetched: 0, loading: false,
+  sellerId: "", sellerName: "",
+  driverId: "", driverName: "",
+  sortKey: "date_rcvd", sortDir: -1,
+  page: 1, pageSize: 100, CHUNK: 500, MAX_ROWS: 5000,
+  hasQuery: false, autoLoading: false, token: 0,
+  selected: new Set()   // order ids ticked for PDF export
+};
+/* driver id -> name map (loaded once, all ~640 drivers) */
+const DRIVER = { map: {}, ready: false };
+const $ = id => document.getElementById(id);
+const tbody = $("tbody");
+
+/* ── helpers ───────────────────────────── */
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => "&#" + c.charCodeAt(0) + ";");
+const isNull = v => v === null || v === undefined || v === "" || v === "NULL";
+const fmtNum = (v, dp=0) => isNull(v) ? "" : Number(v).toLocaleString("en-US", {minimumFractionDigits:dp, maximumFractionDigits:dp});
+const fmtDate = v => isNull(v) ? "" : String(v).replace(" 00:00:00","");
+function iso(d){ return d.toISOString().slice(0,10); }
+function today(){ const d=new Date(); return iso(new Date(d.getTime()-d.getTimezoneOffset()*60000)); }
+/* render an ISO/UTC instant as Beirut wall-clock (DST-aware via Intl) */
+function beirutStr(isoUtc){
+  const d = new Date(isoUtc);
+  if (isNaN(d)) return "";
+  try {
+    const p = new Intl.DateTimeFormat("en-GB", {timeZone:"Asia/Beirut", year:"numeric", month:"2-digit", day:"2-digit", hour:"2-digit", minute:"2-digit", second:"2-digit", hour12:false}).formatToParts(d);
+    const g = t => (p.find(x => x.type === t) || {}).value || "";
+    return g("day")+"/"+g("month")+"/"+g("year")+" " + g("hour")+":"+g("minute")+":"+g("second");
+  } catch(e){ return String(isoUtc).replace("T"," ").replace("Z",""); }
+}
+
+function api(endpoint, params){
+  const q = new URLSearchParams(Object.assign({endpoint}, params));
+  return fetch("api.php?" + q.toString()).then(async r => {
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || j.success === false) throw new Error(j.error || ("HTTP " + r.status));
+    return j;
+  });
+}
+/* POST variant for write endpoints (currently only deliver_orders.php). */
+function apiPost(endpoint, bodyObj){
+  const q = new URLSearchParams({endpoint});
+  return fetch("api.php?" + q.toString(), {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify(bodyObj || {})
+  }).then(async r => {
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || j.success === false) throw new Error(j.error || ("HTTP " + r.status));
+    return j;
+  });
+}
+function showErr(msg){ const b=$("errBox"); b.textContent=msg; b.classList.add("show"); }
+function clearErr(){ $("errBox").classList.remove("show"); }
+
+/* ── presets & defaults ────────────────── */
+function applyPreset(kind){
+  const now = new Date();
+  let from, to = today();
+  if (kind === "month"){ from = today().slice(0,8)+"01"; }
+  else { const d=new Date(now.getTime()-Number(kind)*86400000); from = iso(new Date(d.getTime()-d.getTimezoneOffset()*60000)); }
+  $("dateFrom").value = from; $("dateTo").value = to;
+}
+$("dateFrom").value = (()=>{const d=new Date();d.setDate(d.getDate()-6);return iso(new Date(d.getTime()-d.getTimezoneOffset()*60000));})();
+$("dateTo").value = today();
+document.querySelectorAll(".preset").forEach(b => b.addEventListener("click", () => {
+  document.querySelectorAll(".preset").forEach(x=>x.classList.remove("on"));
+  b.classList.add("on"); applyPreset(b.dataset.range);
+  if (S.hasQuery) runQuery();
+}));
+
+/* ── API health ────────────────────────── */
+api("health.php").then(j => {
+  $("apiDot").className = "dot ok";
+  $("apiTxt").textContent = "API online · " + beirutStr(j.server_time_utc) + " Beirut";
+  $("apiUser").textContent = "user " + (j.auth_user ? j.auth_user.username : "?");
+}).catch(e => { $("apiDot").className = "dot bad"; $("apiTxt").textContent = "API offline"; });
+
+/* ── driver name map ───────────────────── */
+function loadDrivers(){
+  let off = 0;
+  const step = () => api("drivers.php", {limit: 500, offset: off}).then(j => {
+    for (const d of j.data){
+      const id = String(d.driver_id ?? "").trim();
+      const nm = String(d.driver_name ?? "").trim();
+      if (id && nm) DRIVER.map[id] = nm;
+    }
+    off += j.pagination.returned;
+    if (j.pagination.returned > 0 && off < j.pagination.total) step();
+    else { DRIVER.ready = true; if (S.hasQuery) render(); }
+  }).catch(() => { DRIVER.ready = true; });
+  step();
+}
+loadDrivers();
+function driverLabel(id){
+  if (isNull(id)) return "";
+  return DRIVER.map[String(id).trim()] || String(id);
+}
+
+/* ── seller combobox ───────────────────── */
+let comboTimer = null, comboItems = [], comboHl = -1;
+const comboList = $("comboList");
+
+function setSeller(id, name){
+  S.sellerId = id; S.sellerName = name || "";
+  const p = $("sellerPill");
+  if (id){ p.classList.add("show"); $("pillId").textContent = id; $("pillName").textContent = name ? "· " + name : ""; }
+  else p.classList.remove("show");
+}
+$("pillClear").addEventListener("click", () => { setSeller(""); $("sellerInput").value=""; if (S.hasQuery) runQuery(); });
+
+$("sellerInput").addEventListener("input", () => {
+  comboHl = -1;
+  const q = $("sellerInput").value.trim();
+  clearTimeout(comboTimer);
+  if (!q){ comboList.classList.remove("open"); return; }
+  comboTimer = setTimeout(() => {
+    const raw = q;
+    api("sellers.php", {q: raw, limit: 20}).then(j => {
+      comboItems = j.data.filter(r => !isNull(r.seller_id));
+      // exact/prefix match on seller_id → offer it first as a direct ID pick
+      const direct = comboItems.find(r => r.seller_id === raw);
+      if (!direct && /^[0-9]+$/.test(raw)) comboItems.unshift({seller_id: raw, business_name: ""});
+      if (!comboItems.length){ comboList.innerHTML = '<div class="combo-empty">No sellers match “'+esc(raw)+'”</div>'; }
+      else comboList.innerHTML = comboItems.map((r,i) =>
+        '<div class="combo-item" data-i="'+i+'"><b>'+esc(r.seller_id)+'</b><span>'+esc(r.business_name||"—")+'</span></div>').join("");
+      comboList.classList.add("open");
+    }).catch(()=>{ comboList.classList.remove("open"); });
+  }, 250);
+});
+comboList.addEventListener("mousedown", e => {
+  const item = e.target.closest(".combo-item"); if (!item) return;
+  pickCombo(comboItems[Number(item.dataset.i)]);
+});
+$("sellerInput").addEventListener("keydown", e => {
+  const items = comboList.querySelectorAll(".combo-item");
+  if (e.key === "ArrowDown" && items.length){ comboHl = Math.min(comboHl+1, items.length-1); e.preventDefault(); }
+  else if (e.key === "ArrowUp" && items.length){ comboHl = Math.max(comboHl-1, 0); e.preventDefault(); }
+  else if (e.key === "Enter"){
+    if (comboHl >= 0 && comboItems[comboHl]) { pickCombo(comboItems[comboHl]); e.preventDefault(); }
+    else if (/^[0-9A-Za-z._-]+$/.test($("sellerInput").value.trim())){ pickCombo({seller_id:$("sellerInput").value.trim(), business_name:""}); e.preventDefault(); }
+    return;
+  }
+  else if (e.key === "Escape"){ comboList.classList.remove("open"); return; }
+  else return;
+  items.forEach((el,i)=>el.classList.toggle("hl", i===comboHl));
+});
+$("sellerInput").addEventListener("blur", () => setTimeout(()=>comboList.classList.remove("open"),120));
+function pickCombo(r){
+  setSeller(r.seller_id, r.business_name);
+  $("sellerInput").value = "";
+  comboList.classList.remove("open");
+  if (S.hasQuery) runQuery();
+}
+
+/* ── driver combobox ───────────────────── */
+let dComboTimer = null, dComboItems = [], dComboHl = -1;
+const dComboList = $("driverComboList");
+
+function setDriver(id, name){
+  S.driverId = id; S.driverName = name || "";
+  const p = $("driverPill");
+  if (id){ p.classList.add("show"); $("dpillId").textContent = id; $("dpillName").textContent = name ? "· " + name : ""; }
+  else p.classList.remove("show");
+}
+$("dpillClear").addEventListener("click", () => { setDriver(""); $("driverInput").value=""; if (S.hasQuery) runQuery(); });
+
+$("driverInput").addEventListener("input", () => {
+  dComboHl = -1;
+  const q = $("driverInput").value.trim();
+  clearTimeout(dComboTimer);
+  if (!q){ dComboList.classList.remove("open"); return; }
+  dComboTimer = setTimeout(() => {
+    const raw = q;
+    const isIdLike = /^[0-9A-Za-z._-]+$/.test(raw);
+    // NOTE: the API's free-text q= only matches Driver_Name / Tel_Number, not the ID,
+    // so for ID-like input we also query driver_id= exactly and merge the results.
+    const calls = isIdLike
+      ? [api("drivers.php", {driver_id: raw, limit: 20}), api("drivers.php", {q: raw, limit: 20})]
+      : [api("drivers.php", {q: raw, limit: 20})];
+    Promise.all(calls).then(responses => {
+      const seen = new Set();
+      dComboItems = [];
+      for (const j of responses){
+        for (const r of (j.data || [])){
+          const id = String(r.driver_id ?? "").trim();
+          if (!id || seen.has(id)) continue;
+          seen.add(id);
+          dComboItems.push(r);
+        }
+      }
+      // exact match on driver_id → offer it first as a direct ID pick
+      const direct = dComboItems.find(r => String(r.driver_id).trim() === raw);
+      if (!direct && isIdLike) dComboItems.unshift({driver_id: raw, driver_name: ""});
+      if (!dComboItems.length){ dComboList.innerHTML = '<div class="combo-empty">No drivers match “'+esc(raw)+'”</div>'; }
+      else dComboList.innerHTML = dComboItems.map((r,i) =>
+        '<div class="combo-item" data-i="'+i+'"><b>'+esc(r.driver_id)+'</b><span>'+esc(r.driver_name||"—")+'</span></div>').join("");
+      dComboList.classList.add("open");
+    }).catch(()=>{ dComboList.classList.remove("open"); });
+  }, 250);
+});
+dComboList.addEventListener("mousedown", e => {
+  const item = e.target.closest(".combo-item"); if (!item) return;
+  pickDCombo(dComboItems[Number(item.dataset.i)]);
+});
+$("driverInput").addEventListener("keydown", e => {
+  const items = dComboList.querySelectorAll(".combo-item");
+  if (e.key === "ArrowDown" && items.length){ dComboHl = Math.min(dComboHl+1, items.length-1); e.preventDefault(); }
+  else if (e.key === "ArrowUp" && items.length){ dComboHl = Math.max(dComboHl-1, 0); e.preventDefault(); }
+  else if (e.key === "Enter"){
+    if (dComboHl >= 0 && dComboItems[dComboHl]) { pickDCombo(dComboItems[dComboHl]); e.preventDefault(); }
+    else if (/^[0-9A-Za-z._-]+$/.test($("driverInput").value.trim())){ pickDCombo({driver_id:$("driverInput").value.trim(), driver_name:""}); e.preventDefault(); }
+    return;
+  }
+  else if (e.key === "Escape"){ dComboList.classList.remove("open"); return; }
+  else return;
+  items.forEach((el,i)=>el.classList.toggle("hl", i===dComboHl));
+});
+$("driverInput").addEventListener("blur", () => setTimeout(()=>dComboList.classList.remove("open"),120));
+document.querySelectorAll(".stageChk").forEach(cb => cb.addEventListener("change", () => { if (S.hasQuery) runQuery(); }));
+function pickDCombo(r){
+  setDriver(String(r.driver_id ?? "").trim(), r.driver_name);
+  $("driverInput").value = "";
+  dComboList.classList.remove("open");
+  if (S.hasQuery) runQuery();
+}
+
+/* ── driver stage filter ──────────────────
+   Libanex location codes → workflow stage:
+     Dr = assigned to driver, Tr = in transit (TR), De = delivered,
+     Re/Ba/Rc = returned variants, W = warehouse, CP = at CP.
+   Special values:
+     __hasdriver / __nodriver filter client-side on the driver field.
+   Single-location stages are pushed to the API (location=); the
+   driver-presence ones are applied as a client-side pass. */
+const STAGE_CLIENT_SIDE = new Set(["__hasdriver", "__nodriver"]);
+/* all ticked stage codes (empty array = no stage filter) */
+function selectedStages(){
+  return Array.from(document.querySelectorAll(".stageChk:checked")).map(cb => cb.value);
+}
+function stageMatch(r, stages){
+  if (!stages.length) return true;
+  return stages.some(s => {
+    if (s === "__hasdriver") return !isNull(r.driver) && String(r.driver).trim() !== "";
+    if (s === "__nodriver") return isNull(r.driver) || String(r.driver).trim() === "";
+    return String(r.location ?? "").trim() === s;
+  });
+}
+const STAGE_LABELS = {
+  Dr:"Assigned to driver", Tr:"In transit", De:"Delivered", Re:"Returned",
+  Ba:"Back / warehouse return", Rc:"Returned to CP", W:"In warehouse", CP:"At CP",
+  __hasdriver:"Has any driver assigned", __nodriver:"No driver assigned"
+};
+function stageLabel(){
+  return selectedStages().map(s => STAGE_LABELS[s] || s).join(", ");
+}
+
+/* ── fetch orders (auto-chunked load, paged display) ── */
+function buildParams(offset){
+  const p = {limit: S.CHUNK, offset};
+  if ($("dateFrom").value) p.date_from = $("dateFrom").value;
+  if ($("dateTo").value) p.date_to = $("dateTo").value;
+  if (S.sellerId) p.seller_id = S.sellerId;
+  if (S.driverId) p.driver = S.driverId;
+  // the API only accepts a single location code, so we push it only when
+  // exactly one location stage is ticked; any other combination is filtered
+  // client-side by stageMatch() in render()
+  const stages = selectedStages();
+  const locStages = stages.filter(s => !STAGE_CLIENT_SIDE.has(s));
+  if (stages.length === 1 && locStages.length === 1) p.location = locStages[0];
+  return p;
+}
+function runQuery(){
+  S.token++;            // cancels any in-flight chunk chain from a previous query
+  S.loading = false;
+  clearErr();
+  S.rows = []; S.fetched = 0; S.page = 1; S.hasQuery = true;
+  $("pagerBox").style.display = "none";
+  loadChunk();
+}
+$("goBtn").addEventListener("click", () => {
+  if (!S.sellerId){ // typed ID without picking? honour raw input as a seller ID
+    const raw = $("sellerInput").value.trim();
+    if (/^[0-9A-Za-z._-]+$/.test(raw)) setSeller(raw, "");
+  }
+  if (!S.driverId){ // typed ID without picking? honour raw input as a driver ID
+    const raw = $("driverInput").value.trim();
+    if (/^[0-9A-Za-z._-]+$/.test(raw)) setDriver(raw, "");
+  }
+  runQuery();
+});
+
+function loadChunk(){
+  const token = S.token;
+  S.loading = true; S.autoLoading = true;
+  $("goBtn").disabled = true; $("progress").classList.add("show");
+  api("orders.php", buildParams(S.fetched)).then(j => {
+    if (token !== S.token) return;           // stale response from an aborted query
+    S.total = j.pagination.total;
+    S.rows = S.rows.concat(j.data);
+    S.fetched += j.pagination.returned;
+    render();
+    if (j.pagination.returned > 0 && S.fetched < Math.min(S.total, S.MAX_ROWS)) loadChunk();
+    else finishLoading();
+  }).catch(e => {
+    if (token !== S.token) return;
+    showErr("Fetch failed: " + e.message);
+    finishLoading();
+  });
+}
+function finishLoading(){
+  S.loading = false; S.autoLoading = false;
+  $("goBtn").disabled = false; $("progress").classList.remove("show");
+  render();
+}
+
+/* ── search / sort / render ────────────── */
+$("searchInput").addEventListener("input", () => { S.page = 1; render(); });
+document.querySelectorAll("thead th").forEach(th => th.addEventListener("click", () => {
+  const k = th.dataset.k;
+  if (S.sortKey === k) S.sortDir *= -1; else { S.sortKey = k; S.sortDir = 1; }
+  document.querySelectorAll("thead th .arr").forEach(a => a.textContent = "");
+  th.querySelector(".arr").textContent = S.sortDir === 1 ? "▲" : "▼";
+  S.page = 1;
+  render();
+}));
+
+function searchTerm(){ return $("searchInput").value.trim().toLowerCase(); }
+function rowHaystack(r){ return (Object.values(r).map(v => isNull(v) ? "" : String(v)).join("\u0001") + "\u0001" + driverLabel(r.driver)).toLowerCase(); }
+function highlight(val, term){
+  const s = isNull(val) ? "" : String(val);
+  const safe = esc(s);
+  if (!term) return safe;
+  const i = s.toLowerCase().indexOf(term);
+  if (i < 0) return safe;
+  return esc(s.slice(0,i)) + "<mark>" + esc(s.slice(i, i+term.length)) + "</mark>" + esc(s.slice(i+term.length));
+}
+const FIN_BAD = new Set(["RTN","RT","D","DL","CN","DD"]);
+function finClass(f){
+  if (/CO|CD|PAID|PD|CL/i.test(f)) return "fin col";
+  if (FIN_BAD.has(f)) return "fin bad";
+  return "fin";
+}
+
+let searchedRows = [], viewRows = [];
+function render(){
+  const term = searchTerm();
+  const stages = selectedStages();
+  searchedRows = S.rows.filter(r => stageMatch(r, stages) && (!term || rowHaystack(r).includes(term)));
+
+  searchedRows.sort((a,b) => {
+    if (S.sortKey === "driver"){
+      const x = driverLabel(a.driver), y = driverLabel(b.driver);
+      if (!x) return 1; if (!y) return -1;
+      return x.localeCompare(y, undefined, {numeric:true}) * S.sortDir;
+    }
+    let x = a[S.sortKey], y = b[S.sortKey];
+    if (isNull(x)) return 1; if (isNull(y)) return -1;
+    const nx = Number(x), ny = Number(y);
+    if (!isNaN(nx) && !isNaN(ny) && S.sortKey !== "order_id") return (nx-ny)*S.sortDir;
+    if (S.sortKey === "date_rcvd" || S.sortKey === "date_closed") return (new Date(x)-new Date(y))*S.sortDir;
+    return String(x).localeCompare(String(y), undefined, {numeric:true}) * S.sortDir;
+  });
+
+  const totalPages = S.pageSize ? Math.max(1, Math.ceil(searchedRows.length / S.pageSize)) : 1;
+  if (S.page > totalPages) S.page = totalPages;
+  if (S.page < 1) S.page = 1;
+  const start = S.pageSize ? (S.page - 1) * S.pageSize : 0;
+  viewRows = S.pageSize ? searchedRows.slice(start, start + S.pageSize) : searchedRows.slice();
+
+  const t = tbody; t.innerHTML = "";
+  for (const r of viewRows){
+    const tr = document.createElement("tr");
+    tr.className = "row"; tr.dataset.oid = r.order_id;
+    tr.innerHTML =
+      '<td class="colSel"><input type="checkbox" class="rowChk" data-oid="'+esc(r.order_id)+'"'+(S.selected.has(String(r.order_id))?" checked":"")+'></td>'+
+      '<td class="mono"><b>'+highlight(r.order_id,term)+'</b>'+(isNull(r.notes)?'':'<button class="noteIco" title="Show notes">&#9998;</button>')+'</td>'+
+      '<td>'+highlight(fmtDate(r.date_rcvd),term)+'</td>'+
+      '<td>'+highlight(r.customer,term)+'</td>'+
+      '<td class="mono">'+highlight(r.tel_number,term)+'</td>'+
+      '<td>'+highlight(r.city||r.zone,term)+'</td>'+
+      '<td class="mono">'+highlight(r.seller_id,term)+'</td>'+
+      '<td class="mono" title="'+esc(r.driver||"")+'">'+highlight(driverLabel(r.driver),term)+'</td>'+
+      '<td><span class="pill loc">'+esc(r.location||"—")+'</span></td>'+
+      '<td><span class="pill '+finClass(r.fin_status||"")+'">'+esc(r.fin_status||"—")+'</span></td>'+
+      '<td class="num">'+fmtNum(r.amount,0)+'</td>'+
+      '<td class="num dim">'+fmtNum(r.amt_ll,0)+'</td>'+
+      '<td class="num">'+fmtNum(r.amt_collected,0)+'</td>'+
+      '<td class="num dim">'+fmtNum(r.packages)+'</td>';
+    const nIco = tr.querySelector(".noteIco");
+    if (nIco) nIco.addEventListener("click", ev => { ev.stopPropagation(); showNotesPop(nIco, r); });
+    const chk = tr.querySelector(".rowChk");
+    if (chk) chk.addEventListener("change", () => { toggleSelect(r.order_id, chk.checked); });
+    if (S.selected.has(String(r.order_id))) tr.classList.add("sel");
+    tr.addEventListener("click", ev => { if (ev.target.closest(".colSel")) return; toggleDetail(r, tr); });
+    t.appendChild(tr);
+
+    const d = document.createElement("tr");
+    d.className = "detail"; d.dataset.oid = r.order_id;
+    d.innerHTML = "<td colspan=14>" + detailHtml(r, term) + "</td>";
+    t.appendChild(d);
+  }
+
+  // stats
+  $("stMatched").textContent = S.hasQuery ? searchedRows.length.toLocaleString() : "—";
+  $("stLoaded").textContent = S.rows.length.toLocaleString() +
+    (S.hasQuery && S.rows.length < S.total ? " / " + S.total.toLocaleString() : "");
+  const su = searchedRows.reduce((a,r)=>a+(isNull(r.amount)?0:Number(r.amount)),0);
+  const sl = searchedRows.reduce((a,r)=>a+(isNull(r.amt_ll)?0:Number(r.amt_ll)),0);
+  $("stUsd").innerHTML = "$ " + fmtNum(su,0);
+  $("stLl").innerHTML = "LL " + fmtNum(sl,0);
+
+  const eb = $("emptyBox");
+  if (searchedRows.length) eb.style.display = "none";
+  else {
+    eb.style.display = "block";
+    if (!S.hasQuery) eb.innerHTML = '<div class="big">🗂️</div>Pick a date range and press <b>Fetch orders</b>.';
+    else if (term) eb.innerHTML = '<div class="big">🔎</div>No row matches “'+esc(term)+'”.';
+    else eb.innerHTML = '<div class="big">🔍</div>No orders in this range' + (S.sellerId ? " for seller <b>"+esc(S.sellerId)+"</b>" : "") + (stageLabel() ? " at stage <b>"+esc(stageLabel())+"</b>" : "") + (S.driverId ? " for driver <b>"+esc(S.driverId)+"</b>" : "") + ".";
+  }
+  $("searchCount").innerHTML = !S.hasQuery ? "" :
+    (term ? "<b>"+searchedRows.length.toLocaleString()+"</b> / "+S.rows.length.toLocaleString()+" loaded rows match"
+          : searchedRows.length.toLocaleString()+" orders match");
+  updateSelUi();
+  renderPager(totalPages);
+}
+
+function pageWindow(cur, total, half){
+  if (total <= 2*half + 3) return Array.from({length: total}, (_,i) => i+1);
+  const s = Math.max(1, cur-half), e = Math.min(total, cur+half), out = [];
+  out.push(1); if (s > 2) out.push("…");
+  for (let i = Math.max(2, s); i <= Math.min(total-1, e); i++) out.push(i);
+  if (e < total-1) out.push("…");
+  out.push(total);
+  return out;
+}
+function renderPager(totalPages){
+  $("pagerBox").style.display = S.hasQuery ? "block" : "none";
+  const box = $("pagerBtns");
+  if (!S.hasQuery || totalPages <= 1) box.innerHTML = "";
+  else {
+    let h = '<button class="pg" data-p="prev"'+(S.page===1?" disabled":"")+'>‹</button>';
+    for (const p of pageWindow(S.page, totalPages, 4))
+      h += (p === "…") ? '<span class="pg gap">…</span>'
+                       : '<button class="pg'+(p===S.page?" on":"")+'" data-p="'+p+'">'+p+'</button>';
+    h += '<button class="pg" data-p="next"'+(S.page===totalPages?" disabled":"")+'>›</button>';
+    box.innerHTML = h;
+  }
+  $("loadStatus").textContent = S.autoLoading
+    ? "loading… " + S.rows.length.toLocaleString() + (S.total ? " / " + S.total.toLocaleString() : "")
+    : (S.hasQuery && S.rows.length < Math.min(S.total, S.MAX_ROWS)
+        ? ""
+        : (S.hasQuery && S.total > S.rows.length
+            ? "showing first " + S.MAX_ROWS.toLocaleString() + " of " + S.total.toLocaleString() + " — narrow the date range to load more"
+            : ""));
+}
+$("pagerBtns").addEventListener("click", e => {
+  const b = e.target.closest("button.pg"); if (!b || b.disabled) return;
+  const totalPages = S.pageSize ? Math.max(1, Math.ceil(searchedRows.length / S.pageSize)) : 1;
+  const p = b.dataset.p;
+  if (p === "prev") S.page = Math.max(1, S.page-1);
+  else if (p === "next") S.page = Math.min(totalPages, S.page+1);
+  else S.page = Number(p);
+  render();
+  document.querySelector(".table-scroll").scrollTop = 0;
+});
+$("pageSizeSel").addEventListener("change", () => { const v = Number($("pageSizeSel").value); S.pageSize = v > 0 ? v : 0; S.page = 1; render(); });
+
+const DETAIL_FIELDS = [
+  ["date_closed","Closed on"],["last_update","Last update by"],["customer_order_id","Customer order ref"],
+  ["address","Address"],["zone","Zone"],["location","Location code"],["fin_status","Fin status"],
+  ["amount","Amount USD"],["exchange","Exchange rate"],["rate_usd","Rate USD flag"],["pay_in_usd","Pay in USD"],
+  ["amt_ll","Amount LL"],["amt_collected","Collected USD"],["amt_ll_collected","Collected LL"],
+  ["ex_shipping","Ex. shipping"],["consignment","Consignment"],["packages","Packages"],["driver","Driver"],
+  ["seller_id","Seller ID"],["notes","Notes"]
+];
+function detailHtml(r, term){
+  let h = '<div class="detail-grid">';
+  for (const [k,label] of DETAIL_FIELDS){
+    const v = (k === "driver" && !isNull(r.driver)) ? driverLabel(r.driver) : r[k];
+    if (isNull(v)) continue;
+    const wide = (k === "notes" || k === "address") ? " wide" : "";
+    h += '<div class="dfield"><div class="k">'+label+'</div><div class="v'+wide+'">'+highlight(v,term)+'</div></div>';
+  }
+  return h + "</div>";
+}
+function toggleDetail(r, tr){
+  const d = tbody.querySelector('tr.detail[data-oid="'+CSS.escape(r.order_id)+'"]');
+  const open = d.classList.toggle("show");
+  tr.classList.toggle("open", open);
+}
+
+/* ── notes popover ─────────────────────── */
+let notesPop = null;
+function notesOutside(ev){ if (notesPop && !notesPop.contains(ev.target) && !(ev.target.closest && ev.target.closest(".noteIco"))) hideNotesPop(); }
+function notesEsc(ev){ if (ev.key === "Escape") hideNotesPop(); }
+function hideNotesPop(){
+  if (!notesPop) return;
+  notesPop.remove(); notesPop = null;
+  document.removeEventListener("mousedown", notesOutside, true);
+  document.removeEventListener("keydown", notesEsc);
+}
+function showNotesPop(btn, r){
+  hideNotesPop();
+  const d = document.createElement("div");
+  d.className = "notes-pop";
+  d.innerHTML = '<div class="np-head">Notes · Order <b>'+esc(r.order_id)+'</b></div><div class="np-body">'+esc(r.notes)+'</div>';
+  document.body.appendChild(d);
+  const rect = btn.getBoundingClientRect();
+  const w = Math.min(360, window.innerWidth - 20);
+  d.style.width = w + "px";
+  d.style.left = Math.min(window.innerWidth - w - 10, Math.max(10, rect.left - w/3)) + "px";
+  let top = rect.bottom + 8;
+  if (top + d.offsetHeight > window.innerHeight - 10) top = Math.max(10, rect.top - d.offsetHeight - 8);
+  d.style.top = top + "px";
+  notesPop = d;
+  setTimeout(() => {
+    document.addEventListener("mousedown", notesOutside, true);
+    document.addEventListener("keydown", notesEsc);
+  }, 0);
+}
+
+/* ── row selection (for PDF export) ────── */
+function toggleSelect(oid, on){
+  const k = String(oid);
+  if (on) S.selected.add(k); else S.selected.delete(k);
+  const tr = tbody.querySelector('tr.row[data-oid="'+CSS.escape(k)+'"]');
+  if (tr) tr.classList.toggle("sel", on);
+  updateSelUi();
+}
+function updateSelUi(){
+  const n = S.selected.size;
+  $("selCount").innerHTML = n ? "<b>"+n+"</b> selected" : "";
+  const allChk = $("selAllChk");
+  if (allChk){
+    const vis = viewRows.map(r => String(r.order_id));
+    const allOn = vis.length > 0 && vis.every(id => S.selected.has(id));
+    allChk.checked = allOn;
+    allChk.indeterminate = !allOn && vis.some(id => S.selected.has(id));
+  }
+}
+$("selAllChk").addEventListener("change", e => {
+  const on = e.target.checked;
+  for (const r of viewRows) toggleSelect(r.order_id, on);
+});
+$("selAllBtn").addEventListener("click", () => { for (const r of viewRows) toggleSelect(r.order_id, true); });
+$("selClearBtn").addEventListener("click", () => { S.selected.clear(); render(); });
+
+/* ── deliver selected orders (write action) ──────────────────────────
+   Mirrors the Libanex deliver rules enforced by the API:
+     Dr/Tr + UD  → deliverable with the order's assigned driver
+     Re/Ba/Rc    → returned: a driver must be given, it is assigned
+                   to the order first, then it is delivered
+   Everything else (already De, exchange items, wrong Fin Status) is
+   rejected by the API with a per-order message. */
+const DELIVER_OK_LOC = new Set(["Dr", "Tr"]);
+const DELIVER_RET_LOC = new Set(["Re", "Ba", "Rc"]);
+function deliverableInfo(rows){
+  const ok = [], bad = [];
+  for (const r of rows){
+    const loc = String(r.location ?? "").trim();
+    const fin = String(r.fin_status ?? "").trim();
+    if (loc === "De") bad.push({r, why: "already delivered"});
+    else if (DELIVER_OK_LOC.has(loc) && fin === "UD") ok.push({r, mode: "normal"});
+    else if (DELIVER_RET_LOC.has(loc)) ok.push({r, mode: "return"});
+    else bad.push({r, why: "stage " + (loc || "?") + "/" + (fin || "?") + " not deliverable"});
+  }
+  return {ok, bad};
+}
+let deliverModal = null;
+function closeDeliverModal(){
+  if (deliverModal){ deliverModal.remove(); deliverModal = null; }
+}
+function deliverResultHtml(j){
+  let h = "";
+  const results = j.results || [];
+  const okN = results.filter(x => x.ok).length;
+  h += '<div class="dstat">' + (j.dry_run ? "DRY RUN — nothing was written." : "Delivered: " + okN + " of " + (j.requested ?? results.length) + " order(s).") + "</div>";
+  h += '<table class="dtable"><thead><tr><th>Order</th><th>Result</th></tr></thead><tbody>';
+  for (const x of results){
+    const loc = x.ok ? "ok" : "err";
+    const txt = x.ok
+      ? (x.mode === "return" ? "delivered (driver " + esc(x.driver) + " assigned first)" : "delivered")
+      : esc(x.error || "rejected");
+    h += '<tr><td class="mono">' + esc(x.order_id) + '</td><td class="' + loc + '">' + txt + "</td></tr>";
+  }
+  h += "</tbody></table>";
+  return h;
+}
+function openDeliverModal(rows){
+  closeDeliverModal();
+  const {ok, bad} = deliverableInfo(rows);
+  const returnRows = ok.filter(x => x.mode === "return");
+  deliverModal = document.createElement("div");
+  deliverModal.id = "deliverModal";
+  let h = '<div class="dbox">';
+  h += '<div class="dhead">✓ Deliver orders on Libanex</div>';
+  if (!ok.length && !bad.length){
+    h += '<div class="dbody">Select at least one order first (tick the boxes on the left).</div>';
+  } else {
+    if (bad.length){
+      h += '<div class="dwarn">' + bad.length + " selected order(s) cannot be delivered and will be skipped:<br>";
+      h += bad.map(x => "<b>" + esc(x.r.order_id) + "</b> — " + esc(x.why)).join("<br>");
+      h += "</div>";
+    }
+    if (ok.length){
+      h += '<div class="dbody">' + ok.length + " order(s) will be marked delivered (Location → De, Fin Status → WD):</div>";
+      h += '<div class="dlist">' + ok.map(x => "<b>" + esc(x.r.order_id) + "</b>" +
+        (x.mode === "return" ? ' <span class="dtag">returned → needs driver</span>' : " <span class='dtag ok'>Dr/Tr</span>")).join("<br>") + "</div>";
+      if (returnRows.length){
+        h += '<div class="dfield" style="margin-top:10px"><label class="k" style="font-size:11px;text-transform:uppercase;color:var(--ink3)">Driver to assign to returned order(s) (required)</label>' +
+             '<input type="text" id="deliverDriver" placeholder="e.g. D1178" style="width:100%;margin-top:4px"></div>';
+      }
+      h += '<div class="derr" id="deliverErr" style="display:none"></div>';
+      h += '<div class="dbtns">' +
+        '<button class="btn ghost" id="deliverDryBtn">🔍 Dry run (no changes)</button>' +
+        '<button class="btn" id="deliverGoBtn">✓ Deliver for real</button>' +
+        '<button class="btn ghost" id="deliverCancelBtn">Cancel</button>' +
+        '<span class="dstat" id="deliverStat"></span></div>';
+      h += '<div class="dresult" id="deliverResult"></div>';
+    }
+  }
+  h += "</div>";
+  deliverModal.innerHTML = h;
+  document.body.appendChild(deliverModal);
+  const cancel = () => closeDeliverModal();
+  $("deliverCancelBtn")?.addEventListener("click", cancel);
+  if (!ok.length) return;
+
+  let busy = false;
+  const setBusy = on => {
+    busy = on;
+    $("deliverGoBtn").disabled = on; $("deliverDryBtn").disabled = on;
+    $("deliverStat").textContent = on ? "working…" : "";
+  };
+  const showErr = m => { const e = $("deliverErr"); e.textContent = m; e.style.display = "block"; };
+
+  const buildBody = dry => {
+    const body = {order_ids: ok.map(x => String(x.r.order_id)), dry_run: dry};
+    if (returnRows.length){
+      const dv = ($("deliverDriver")?.value || "").trim();
+      if (!dv){ showErr("Returned orders need a driver id — type it above."); return null; }
+      body.driver = dv;
+    }
+    $("deliverErr").style.display = "none";
+    return body;
+  };
+  $("deliverDryBtn").addEventListener("click", () => {
+    if (busy) return;
+    const body = buildBody(true); if (!body) return;
+    setBusy(true);
+    apiPost("deliver_orders.php", body).then(j => {
+      setBusy(false);
+      $("deliverResult").innerHTML = deliverResultHtml(j);
+    }).catch(e => { setBusy(false); showErr(e.message); });
+  });
+  $("deliverGoBtn").addEventListener("click", () => {
+    if (busy) return;
+    const ids = ok.map(x => String(x.r.order_id));
+    const msg = "Mark " + ids.length + " order(s) as DELIVERED on Libanex?\n\n" + ids.join(", ") +
+      "\n\nThis writes to live production data.";
+    if (!window.confirm(msg)) return;
+    const body = buildBody(false); if (!body) return;
+    setBusy(true);
+    apiPost("deliver_orders.php", body).then(j => {
+      setBusy(false);
+      $("deliverResult").innerHTML = deliverResultHtml(j);
+      // refresh the table so the new states are visible
+      if ((j.results || []).some(x => x.ok)) setTimeout(() => { if (S.hasQuery) runQuery(); }, 1200);
+    }).catch(e => { setBusy(false); showErr(e.message); });
+  });
+}
+$("deliverBtn").addEventListener("click", () => {
+  const rows = selectedRows();
+  if (!rows.length){ showErr("Tick the checkbox(es) of the order(s) you want to deliver first."); return; }
+  clearErr();
+  openDeliverModal(rows);
+});
+document.addEventListener("keydown", e => { if (e.key === "Escape") closeDeliverModal(); });
+
+/* ── CSV export ────────────────────────── */
+$("csvBtn").addEventListener("click", () => {
+  if (!searchedRows.length) return;
+  const cols = Object.keys(searchedRows[0]);
+  const csv = [cols.join(",")].concat(searchedRows.map(r =>
+    cols.map(c => '"' + String(r[c] ?? "").replace(/"/g,'""') + '"').join(",")
+  )).join("\n");
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([csv], {type:"text/csv"}));
+  a.download = "lxcheckup_" + ($("dateFrom").value||"all") + "_" + ($("dateTo").value||"all") +
+    (S.sellerId ? "_seller" + S.sellerId : "") + ".csv";
+  a.click();
+});
+
+/* ── PDF export (selected orders) ──────── */
+const PDF_COLS = [
+  ["order_id","Order","#"], ["date_rcvd","Date",""], ["customer","Customer",""],
+  ["tel_number","Tel",""], ["city","City",""], ["seller_id","Seller",""],
+  ["driver","Driver",""], ["location","Loc",""], ["fin_status","Fin",""],
+  ["amount","Amount $","num"], ["amt_ll","Amount LL","num"],
+  ["amt_collected","Coll. $","num"], ["packages","Pcs","num"]
+];
+function pdfFilterSummary(){
+  const bits = [];
+  if ($("dateFrom").value || $("dateTo").value) bits.push(($("dateFrom").value||"…") + " → " + ($("dateTo").value||"…"));
+  if (S.sellerId) bits.push("Seller " + S.sellerId + (S.sellerName ? " ("+S.sellerName+")" : ""));
+  if (S.driverId) bits.push("Driver " + S.driverId + (S.driverName ? " ("+S.driverName+")" : ""));
+  if (stageLabel()) bits.push("Stage: " + stageLabel());
+  const term = searchTerm();
+  if (term) bits.push("search “" + term + "”");
+  return bits.length ? bits.join(" · ") : "no filters";
+}
+function selectedRows(){
+  if (!S.selected.size) return [];
+  return S.rows.filter(r => S.selected.has(String(r.order_id)));
+}
+function buildPdfDoc(rows){
+  const now = new Date();
+  let h = '<div class="pdf-doc">';
+  h += '<h1>LX CheckUp — Selected Orders</h1>';
+  h += '<div class="sub">Generated ' + esc(fmtDate(now.toISOString().slice(0,19))) + ' · ' + rows.length + ' order(s) · Filters: ' + esc(pdfFilterSummary()) + '</div>';
+  h += '<table><thead><tr>';
+  for (const [,label] of PDF_COLS) h += '<th>'+esc(label)+'</th>';
+  h += '</tr></thead><tbody>';
+  let su = 0, sl = 0, sp = 0;
+  for (const r of rows){
+    su += isNull(r.amount) ? 0 : Number(r.amount);
+    sl += isNull(r.amt_ll) ? 0 : Number(r.amt_ll);
+    sp += isNull(r.packages) ? 0 : Number(r.packages);
+    h += '<tr>';
+    for (const [k,,cls] of PDF_COLS){
+      let v;
+      if (k === "driver") v = isNull(r.driver) ? "" : driverLabel(r.driver);
+      else if (k === "date_rcvd") v = fmtDate(r.date_rcvd);
+      else if (cls === "num") v = fmtNum(r[k], 0);
+      else v = isNull(r[k]) ? "" : String(r[k]);
+      h += '<td'+(cls === "num" ? ' class="num"' : '')+'>'+esc(v)+'</td>';
+    }
+    h += '</tr>';
+  }
+  h += '<tr class="tot"><td colspan="9">Totals ('+rows.length+' orders)</td>'
+     + '<td class="num">'+fmtNum(su,0)+'</td><td class="num">'+fmtNum(sl,0)+'</td>'
+     + '<td class="num">'+fmtNum(rows.reduce((a,r)=>a+(isNull(r.amt_collected)?0:Number(r.amt_collected)),0),0)+'</td>'
+     + '<td class="num">'+fmtNum(sp,0)+'</td></tr>';
+  h += '</tbody></table></div>';
+  return h;
+}
+let pdfModal = null;
+function openPdfModal(rows){
+  closePdfModal();
+  pdfModal = document.createElement("div");
+  pdfModal.id = "pdfModal";
+  pdfModal.innerHTML =
+    '<div class="pdf-bar">' +
+      '<button class="btn" id="pdfPrintBtn">🖨 Save as PDF / Print</button>' +
+      '<button class="btn ghost" id="pdfDlBtn2">⬇ Download to PC</button>' +
+      '<button class="btn ghost" id="pdfCloseBtn">Close</button>' +
+      '<span class="hint">“Download to PC” saves a PDF file instantly. Print → choose “Save as PDF” for a print-styled copy.</span>' +
+    '</div>' + buildPdfDoc(rows);
+  document.body.appendChild(pdfModal);
+  pdfModal.classList.add("show");
+  document.getElementById("pdfPrintBtn").addEventListener("click", () => window.print());
+  document.getElementById("pdfDlBtn2").addEventListener("click", () => downloadPdf(rows));
+  document.getElementById("pdfCloseBtn").addEventListener("click", closePdfModal);
+  document.addEventListener("keydown", pdfEsc);
+}
+function pdfEsc(ev){ if (ev.key === "Escape") closePdfModal(); }
+function closePdfModal(){
+  if (!pdfModal) return;
+  pdfModal.remove(); pdfModal = null;
+  document.removeEventListener("keydown", pdfEsc);
+}
+/* ── direct PDF file download (jsPDF + autoTable) ──
+   The report is drawn as REAL text on a white A4-landscape page — no
+   HTML screenshot — so the dark theme can never bleed into the file
+   and wide tables split across pages with repeating headers. */
+function pdfFileName(){
+  return "lxcheckup_" + ($("dateFrom").value || "all") + "_" + ($("dateTo").value || "all") +
+    (S.sellerId ? "_seller" + S.sellerId : "") + ".pdf";
+}
+/* Arabic text preparation for the PDF:
+   - shape: convert isolated Arabic letters to their contextual (joined) forms
+   - bidi: reverse logical order so it renders left-to-right visually
+   jsPDF has no shaping/bidi support, so we pre-process the text. */
+const AR_ARABIC_RE = /[\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF]/;
+const AR_PRESENTATION = new Set([
+  0x0610,0x0611,0x0612,0x0613,0x0614,0x0657,0x0658,0x0659,0x065E,0x06D4,0x06D5,
+  0x06F0,0x06F1,0x06F2,0x06F3,0x06F4,0x06F5,0x06F6,0x06F7,0x06F8,0x06F9,
+  0x06FA,0x06FB,0x06FC,0x06FF,0x0750,0x0751,0x0752,0x0753,0x0754,0x0755,0x0756,
+  0x0757,0x0758,0x0759,0x075A,0x075B,0x075C,0x075D,0x075E,0x075F,0x0760,0x0761,
+  0x0762,0x0763,0x0764,0x0765,0x0766,0x0767,0x0768,0x0769,0x076A,0x076B,0x076C,
+  0x076D,0x076E,0x076F,0x0770,0x0771,0x0772,0x0773,0x0774,0x0775,0x0776,0x0777,
+  0x0778,0x0779,0x077A,0x077B,0x077C,0x077D,0x077E,0x077F
+]);
+const AR_TAB = {
+  0x0621:0xFE80,0x0622:0xFE81,0x0623:0xFE82,0x0624:0xFE83,0x0625:0xFE84,0x0626:0xFE85,
+  0x0627:0xFE8D,0x0628:0xFE8F,0x0629:0xFE93,0x062A:0xFE95,0x062B:0xFE99,0x062C:0xFE9D,
+  0x062D:0xFEA1,0x062E:0xFEA5,0x062F:0xFEA9,0x0630:0xFEAB,0x0631:0xFEAD,0x0632:0xFEAF,
+  0x0633:0xFEB1,0x0634:0xFEB5,0x0635:0xFEB9,0x0636:0xFEBD,0x0637:0xFEC1,0x0638:0xFEC5,
+  0x0639:0xFEC9,0x063A:0xFECD,0x0641:0xFED1,0x0642:0xFED5,0x0643:0xFED9,0x0644:0xFEDD,
+  0x0645:0xFEE1,0x0646:0xFEE5,0x0647:0xFEE9,0x0648:0xFEEF,0x0649:0xFEEF,0x064A:0xFEF5,
+  0x0671:0xFBDD,0x0672:0xFBDC,0x0673:0xFBDD,0x0674:0xFBD3,0x0675:0xFBDB,0x0676:0xFBD3,
+  0x0677:0xFBDB,0x0678:0xFBD4,0x0679:0xFB66,0x067A:0xFB68,0x067B:0xFB6A,0x067C:0xFB6C,
+  0x067E:0xFB56,0x067F:0xFB58,0x0680:0xFB5A,0x0681:0xFB5C,0x0682:0xFB5E,0x0683:0xFB60,
+  0x0684:0xFB62,0x0685:0xFB64,0x0686:0xFB7A,0x0687:0xFB7C,0x0688:0xFB84,0x0689:0xFB86,
+  0x068A:0xFB88,0x068B:0xFB8A,0x068C:0xFB8C,0x068D:0xFB8E,0x068E:0xFB90,0x068F:0xFB92,
+  0x0690:0xFB94,0x0691:0xFB96,0x0692:0xFB98,0x0693:0xFB9A,0x0694:0xFB9C,0x0695:0xFB9E,
+  0x0696:0xFBA0,0x0697:0xFBA2,0x0698:0xFBA4,0x0699:0xFBA6,0x069A:0xFBA8,0x069B:0xFBAA,
+  0x069C:0xFBAC,0x069D:0xFBAE,0x069E:0xFBB0,0x069F:0xFBB2,0x06A0:0xFBB4,0x06A1:0xFBB6,
+  0x06A2:0xFBB8,0x06A3:0xFBBA,0x06A4:0xFBBC,0x06A5:0xFBBE,0x06A6:0xFBC0,0x06A7:0xFBC2,
+  0x06A8:0xFBC4,0x06A9:0xFBC6,0x06AA:0xFBC8,0x06AB:0xFBCA,0x06AC:0xFBCC,0x06AD:0xFBCE,
+  0x06AE:0xFBD0,0x06AF:0xFBD2,0x06B0:0xFBD4,0x06B1:0xFBD6,0x06B2:0xFBD8,0x06B3:0xFBDA,
+  0x06B4:0xFBDC,0x06B5:0xFBDE,0x06B6:0xFBE0,0x06B7:0xFBE2,0x06B8:0xFBE4,0x06B9:0xFBE6,
+  0x06BA:0xFBEC,0x06BB:0xFBEE,0x06BC:0xFBF0,0x06BD:0xFBF2,0x06BE:0xFBF4,0x06BF:0xFBF6,
+  0x06C0:0xFBF8,0x06C1:0xFBFC,0x06C2:0xFBFE,0x06C3:0xFC00,0x06C4:0xFC02,0x06C5:0xFC04,
+  0x06C6:0xFC06,0x06C7:0xFC08,0x06C8:0xFC0A,0x06C9:0xFC0C,0x06CA:0xFC0E,0x06CB:0xFC10,
+  0x06CC:0xFC12,0x06CD:0xFC14,0x06CE:0xFC16,0x06CF:0xFC18,0x06D0:0xFC1A,0x06D1:0xFC1C,
+  0x06D2:0xFC1E,0x06D3:0xFC20
+};
+function arShapeChar(cp, prevCp, nextCp){
+  if (prevCp === 0) return -1;                       // first char: isolated
+  const prev = String.fromCodePoint(prevCp);
+  if (AR_PRESENTATION.has(prevCp) || !AR_ARABIC_RE.test(prev)) return -1;  // prev is non-connecting
+  const form = AR_TAB[cp];
+  if (!form) return -1;
+  const next = nextCp ? String.fromCodePoint(nextCp) : "";
+  const nextConnects = nextCp !== 0 && AR_ARABIC_RE.test(next) && !AR_PRESENTATION.has(nextCp);
+  if (nextCp === 0 || !nextConnects) return form;    // last char / next non-connecting: final
+  return form + 1;                                   // else: initial
+}
+/* Convert a string to its joined (presentation-form) Arabic, with logical
+   order reversed so jsPDF's LTR writer renders it visually correct. */
+function arPrepare(text){
+  if (!AR_ARABIC_RE.test(text)) return text;         // no Arabic → untouched
+  const cps = Array.from(text);
+  const out = [];
+  for (let i = 0; i < cps.length; i++){
+    const cp = cps[i].codePointAt(0);
+    if (!AR_ARABIC_RE.test(cps[i])){ out.push(cps[i]); continue; }
+    let prevCp = 0;
+    for (let j = i - 1; j >= 0; j--){
+      if (AR_ARABIC_RE.test(cps[j])){ prevCp = cps[j].codePointAt(0); break; }
+    }
+    let nextCp = 0;
+    for (let j = i + 1; j < cps.length; j++){
+      if (AR_ARABIC_RE.test(cps[j])){ nextCp = cps[j].codePointAt(0); break; }
+    }
+    const f = arShapeChar(cp, prevCp, nextCp);
+    out.push(f === -1 ? cps[i] : String.fromCodePoint(f));
+  }
+  return out.reverse().join("");
+}
+/* Lazily fetch + register the embedded Arabic font (Noto Naskh Arabic).
+   Returns true when Arabic text can be rendered, false otherwise. */
+let arFontReady = false, arFontFailed = false;
+async function ensureArabicFont(doc){
+  if (arFontReady) return true;
+  if (arFontFailed) return false;
+  try {
+    const res = await fetch("lib/arabic-font.b64.txt");
+    if (!res.ok) throw new Error("font fetch " + res.status);
+    const b64 = (await res.text()).trim();
+    doc.addFileToVFS("NotoNaskhArabic-Regular.ttf", b64);
+    doc.addFont("NotoNaskhArabic-Regular.ttf", "NotoNaskhArabic", "normal");
+    arFontReady = true;
+    return true;
+  } catch(e){ arFontFailed = true; return false; }
+}
+function pdfHasArabic(rows){
+  for (const r of rows){
+    for (const k of Object.keys(r)){
+      const v = r[k];
+      if (!isNull(v) && AR_ARABIC_RE.test(String(v))) return true;
+    }
+  }
+  return false;
+}
+function downloadPdf(rows){
+  if (!rows.length){ showErr("Select at least one order first — tick the checkboxes in the left column."); return; }
+  clearErr();
+  const jsPDFCtor = window.jspdf && window.jspdf.jsPDF;
+  /* autoTable registers itself on jsPDF.API (which IS the constructor's
+     prototype), not directly on .prototype — check both places */
+  const hasAutoTable = !!(jsPDFCtor &&
+    (typeof jsPDFCtor.prototype.autoTable === "function" ||
+     typeof (jsPDFCtor.API && jsPDFCtor.API.autoTable) === "function"));
+  if (!jsPDFCtor || !hasAutoTable){
+    showErr("PDF library failed to load — check your internet connection, or use “PDF preview → Save as PDF”.");
+    return;
+  }
+  closePdfModal();
+  const build = async () => {
+    const doc = new jsPDFCtor({ unit: "mm", format: "a4", orientation: "landscape", compress: true });
+    /* Arabic support: embed the Noto Naskh font when any selected row has Arabic */
+    const hasAr = pdfHasArabic(rows);
+    const arOk = hasAr ? await ensureArabicFont(doc) : true;
+    if (hasAr && !arOk) showErr("Arabic font could not load — Arabic text may render incorrectly.");
+    const AR_FONT = "NotoNaskhArabic";
+    /* paint an explicit white background on every page — jsPDF pages are
+       transparent by default, which dark-mode PDF viewers render as black */
+    const pw = doc.internal.pageSize.getWidth(), ph = doc.internal.pageSize.getHeight();
+    const paintWhite = () => { doc.setFillColor(255, 255, 255); doc.rect(0, 0, pw, ph, "F"); };
+    paintWhite();
+    /* title + filter summary */
+    doc.setFont("helvetica", "bold"); doc.setFontSize(16); doc.setTextColor(17, 17, 17);
+    doc.text("LX CheckUp — Selected Orders", 10, 14);
+    doc.setFont("helvetica", "normal"); doc.setFontSize(9); doc.setTextColor(90, 106, 132);
+    doc.text("Generated " + fmtDate(new Date().toISOString().slice(0,19)) + " · " + rows.length +
+      " order(s) · Filters: " + pdfFilterSummary(), 10, 20);
+
+    /* ── manual table with per-run font switching ──
+       Latin text uses Helvetica; Arabic runs use the embedded Naskh font.
+       autoTable can't switch fonts mid-string, so we lay out the table by hand. */
+    const cols = PDF_COLS;                      // [key, label, cls]
+    const nCols = cols.length;
+    const mL = 10, mR = 10, mT = 24;
+    const availW = pw - mL - mR;
+    /* column widths (mm): numeric cols narrower, text cols wider */
+    const colW = [];
+    for (let i = 0; i < nCols; i++){
+      const cls = cols[i][2];
+      colW.push(cls === "num" ? availW * 0.075 : availW * (i === 2 ? 0.13 : 0.085));
+    }
+    /* normalise to exactly availW */
+    const sumW = colW.reduce((a,b)=>a+b,0);
+    for (let i = 0; i < nCols; i++) colW[i] = colW[i] * availW / sumW;
+    const colX = []; { let x = mL; for (const w of colW){ colX.push(x); x += w; } }
+
+    const fsz = 7.5, rowH = 5.2, headH = 6;
+    const padX = 1.2;
+
+    /* split a cell value into runs: [{t, ar}] where ar marks Arabic runs */
+    const runsOf = v => {
+      if (!hasAr || !arOk || !AR_ARABIC_RE.test(v)) return [{ t: v, ar: false }];
+      const shaped = arPrepare(v);              // shaped + reversed
+      /* the shaped string is pure-Arabic (Latin was already separated);
+         but mixed input like "5859-1108 ماهر" needs both parts. Split on
+         the ORIGINAL string, shape only the Arabic segments, then reverse
+         the whole shaped sequence so bidi order is visually correct. */
+      const segs = [];
+      let cur = "", curAr = null;
+      for (const ch of v){
+        const isAr = AR_ARABIC_RE.test(ch);
+        if (curAr === null) curAr = isAr;
+        if (isAr !== curAr){ segs.push({ t: cur, ar: curAr }); cur = ""; curAr = isAr; }
+        cur += ch;
+      }
+      if (cur) segs.push({ t: cur, ar: curAr });
+      /* shape each Arabic segment, keep Latin as-is, then reverse order */
+      const out = [];
+      for (const s of segs) out.push({ t: s.ar ? arPrepare(s.t) : s.t, ar: s.ar });
+      return out.reverse();
+    };
+
+    /* measure a run's width in current font */
+    const runW = (run) => {
+      doc.setFont(run.ar ? AR_FONT : "helvetica", "normal");
+      doc.setFontSize(fsz);
+      return doc.getTextWidth(run.t);
+    };
+
+    /* draw one cell's runs starting at x, vertically centred in row of height h at baseline y */
+    const drawCell = (x, w, runs, y, align) => {
+      doc.setFontSize(fsz);
+      let total = 0;
+      for (const r of runs) total += runW(r);
+      let cx = align === "right" ? x + w - padX - total : x + padX;
+      for (const r of runs){
+        doc.setFont(r.ar ? AR_FONT : "helvetica", "normal");
+        doc.setFontSize(fsz);
+        doc.setTextColor(17, 17, 17);
+        doc.text(r.t, cx, y);
+        cx += runW(r);
+      }
+    };
+
+    /* header row */
+    let y = mT + headH - 1.6;
+    doc.setFillColor(238, 242, 249);
+    doc.rect(mL, mT, availW, headH, "F");
+    doc.setDrawColor(201, 211, 227); doc.setLineWidth(0.15);
+    doc.rect(mL, mT, availW, headH, "S");
+    doc.setFont("helvetica", "bold"); doc.setFontSize(7); doc.setTextColor(60, 74, 99);
+    for (let i = 0; i < nCols; i++){
+      const align = cols[i][2] === "num" ? "right" : "left";
+      const label = cols[i][1];
+      const tw = doc.getTextWidth(label);
+      const lx = align === "right" ? colX[i] + colW[i] - padX - tw : colX[i] + padX;
+      doc.text(label, lx, y);
+    }
+    y += headH;
+
+    /* body rows */
+    const bodyRows = rows.map(r => cols.map(([k,,cls]) => {
+      let v;
+      if (k === "driver") v = isNull(r.driver) ? "" : driverLabel(r.driver);
+      else if (k === "city") v = r.city || r.zone || "";
+      else if (k === "date_rcvd") v = fmtDate(r.date_rcvd);
+      else if (cls === "num") v = fmtNum(r[k], 0);
+      else v = isNull(r[k]) ? "" : String(r[k]);
+      return v;
+    }));
+    /* totals row */
+    const su = rows.reduce((a,r)=>a+(isNull(r.amount)?0:Number(r.amount)),0);
+    const sl = rows.reduce((a,r)=>a+(isNull(r.amt_ll)?0:Number(r.amt_ll)),0);
+    const sc = rows.reduce((a,r)=>a+(isNull(r.amt_collected)?0:Number(r.amt_collected)),0);
+    const sp = rows.reduce((a,r)=>a+(isNull(r.packages)?0:Number(r.packages)),0);
+    bodyRows.push(["Totals ("+rows.length+" orders)", "", "", "", "", "", "", "", "",
+      fmtNum(su,0), fmtNum(sl,0), fmtNum(sc,0), fmtNum(sp,0)]);
+
+    const isTot = idx => idx === bodyRows.length - 1;
+    for (let ri = 0; ri < bodyRows.length; ri++){
+      /* page break */
+      if (y + rowH > ph - 12){
+        doc.addPage();
+        paintWhite();
+        /* repeat header */
+        doc.setFillColor(238, 242, 249);
+        doc.rect(mL, 10, availW, headH, "F");
+        doc.setDrawColor(201, 211, 227); doc.rect(mL, 10, availW, headH, "S");
+        doc.setFont("helvetica", "bold"); doc.setFontSize(7); doc.setTextColor(60, 74, 99);
+        for (let i = 0; i < nCols; i++){
+          const align = cols[i][2] === "num" ? "right" : "left";
+          const tw = doc.getTextWidth(cols[i][1]);
+          const lx = align === "right" ? colX[i] + colW[i] - padX - tw : colX[i] + padX;
+          doc.text(cols[i][1], lx, 10 + headH - 1.6);
+        }
+        y = 10 + headH;
+      }
+      /* row background */
+      if (isTot(ri)) doc.setFillColor(238, 242, 249);
+      else if (ri % 2 === 1) doc.setFillColor(247, 249, 253);
+      else doc.setFillColor(255, 255, 255);
+      doc.rect(mL, y, availW, rowH, "F");
+      /* row border */
+      doc.setDrawColor(217, 224, 236); doc.setLineWidth(0.15);
+      doc.rect(mL, y, availW, rowH, "S");
+      const baseY = y + rowH - 1.7;
+      for (let ci = 0; ci < nCols; ci++){
+        const align = cols[ci][2] === "num" ? "right" : "left";
+        const runs = runsOf(bodyRows[ri][ci]);
+        if (isTot(ri)){
+          /* totals: bold */
+          doc.setFontSize(fsz);
+          let total = 0;
+          for (const r of runs){ doc.setFont(r.ar ? AR_FONT : "helvetica", "bold"); total += doc.getTextWidth(r.t); }
+          let cx = align === "right" ? colX[ci] + colW[ci] - padX - total : colX[ci] + padX;
+          for (const r of runs){
+            doc.setFont(r.ar ? AR_FONT : "helvetica", "bold");
+            doc.setFontSize(fsz); doc.setTextColor(17, 17, 17);
+            doc.text(r.t, cx, baseY);
+            cx += doc.getTextWidth(r.t);
+          }
+        } else {
+          drawCell(colX[ci], colW[ci], runs, baseY, align);
+        }
+      }
+      y += rowH;
+    }
+    doc.save(pdfFileName());
+  };
+  build().catch(e => showErr("PDF generation failed: " + (e && e.message ? e.message : e)));
+}
+$("pdfBtn").addEventListener("click", () => {
+  const rows = selectedRows();
+  if (!rows.length){ showErr("Select at least one order first — tick the checkboxes in the left column."); return; }
+  clearErr();
+  openPdfModal(rows);
+});
+$("pdfDlBtn").addEventListener("click", () => downloadPdf(selectedRows()));
+
+/* ── PDF Order Matcher (read-only import) ──────────────────────────
+   Import a Najdi Group Delivery "Paid Orders" print PDF (parsed client-side
+   with pdf.js + lib/pdf-order-parser.js), then compare each extracted row
+   against Libanex orders fetched through the existing READ-ONLY GET
+   orders.php endpoint. This feature never writes anything.
+
+   Matching rules (confirmed):
+   1. The 961 country code is stripped from both sides.
+   2. Phone: last 6 significant digits must match; the remaining leading
+      digits (1 for 7-digit numbers, 2 for 8-digit numbers) are then
+      verified as a prefix, so 71392433 never matches 76392433.
+      Libanex stores phones with spaces ("392 433") or without ("392433")
+      — both normalise away when all non-digits are stripped, and because
+      all candidates in the date range are fetched once and matched
+      client-side we never need per-phone API calls.
+   3. Price: the PDF "Amount USD" column must equal the Libanex order's
+      `amount` (rounded to 2 decimals). (Verified against live data:
+      Libanex amount == report Amount USD; report Paid USD = Amount − Fees.)
+   4. "Cancel" rows are excluded unless their Fees USD > 0 (charged a fee).
+   5. Result: matched list (PDF row ↔ Libanex order, multi-candidate rows
+      flagged), not-found list with a reason, and skipped-cancel list. */
+const PO_CHUNK = 500, PO_MAX = 20000;
+let pdfOrderModal = null, poState = null;
+
+const poRound2 = v => Math.round((Number(v) + Number.EPSILON) * 100) / 100;
+const poMoney = v => isNaN(v) ? "—" : "$" + Number(v).toLocaleString("en-US", {minimumFractionDigits:2, maximumFractionDigits:2});
+const poMoneyN = v => Number(v).toLocaleString("en-US", {minimumFractionDigits:2, maximumFractionDigits:2});
+/* digits only, 961 country code stripped (covers "+961 78 719 288",
+   "96178719288", "392 433" and "392433" alike) */
+function poLibDigits(tel){
+  let d = String(tel ?? "").replace(/\D/g, "");
+  if (d.startsWith("961")) d = d.slice(3);
+  return d;
+}
+function poShiftDate(dstr, days){
+  const [y, m, d] = dstr.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0,10);
+}
+/* one PDF row vs the candidate pool → {skip} | {miss, reason} | {match, multi} */
+function poMatchRow(row, cands){
+  if (/cancel/i.test(row.status) && !(row.fees > 0)) return { skip: "cancelled, $0 fees" };
+  const sig = row.phone_sig;
+  if (!/^\d{7,8}$/.test(sig)) return { miss: "phone number unparseable (“" + row.phone_raw + "”)" };
+  const suffix6 = sig.slice(-6);
+  const prefixLen = sig.length - 6;               // 1 digit for 7-digit, 2 for 8-digit numbers
+  const prefix = sig.slice(0, prefixLen);
+  const phoneHits = [];
+  for (const c of cands){
+    const ld = poLibDigits(c.tel_number);
+    if (!ld.endsWith(suffix6)) continue;          // step 1: last-6 suffix
+    if (ld.slice(0, prefixLen) !== prefix) continue; // step 2: leading-digit verification
+    phoneHits.push(c);
+  }
+  if (!phoneHits.length) return { miss: "no Libanex phone ends with " + suffix6 };
+  const hits = phoneHits.filter(c => poRound2(c.amount) === poRound2(row.amount));
+  if (!hits.length)
+    return { miss: "phone found but amount mismatch — PDF Amount " + poMoney(row.amount) +
+      " vs Libanex " + phoneHits.map(c => poMoney(c.amount)).join(" / "), phoneHits };
+  return { match: hits, multi: hits.length > 1, priceRejects: phoneHits.length - hits.length };
+}
+/* fetch ALL Libanex orders in a date range once (read-only GET, chunked) */
+async function poFetchCandidates(from, to){
+  const key = from + "|" + to;
+  if (poState.candCache[key]) return poState.candCache[key];
+  const map = new Map();
+  let offset = 0;
+  for (;;){
+    poStat("Loading Libanex orders " + from + " → " + to + " … " + map.size.toLocaleString() + " loaded", true);
+    const j = await api("orders.php", { limit: PO_CHUNK, offset, date_from: from, date_to: to });
+    for (const r of (j.data || [])) if (!isNull(r.order_id)) map.set(String(r.order_id), r);
+    offset += j.pagination.returned;
+    if (!j.pagination.returned || offset >= j.pagination.total || offset >= PO_MAX) break;
+  }
+  const arr = Array.from(map.values());
+  poState.candCache[key] = arr;
+  return arr;
+}
+async function poRunMatch(){
+  const st = poState;
+  if (!st || !st.rows || !st.rows.length) return;
+  const token = ++st.token;
+  const ds = st.rows.map(r => r.date).filter(Boolean).sort();
+  if (!ds.length){ poStat("No dates were extracted from the PDF — cannot pick a Libanex date range.", false); return; }
+  const pad = Number($("poPad") ? $("poPad").value : 0);
+  const from = poShiftDate(ds[0], -pad), to = poShiftDate(ds[ds.length-1], pad);
+  try {
+    const cands = await poFetchCandidates(from, to);
+    if (token !== st.token || poState !== st) return;   // stale (re-parse / pad change)
+    const results = st.rows.map(r => ({ row: r, res: poMatchRow(r, cands) }));
+    st.results = results;
+    st.range = from + " → " + to + " · " + cands.length.toLocaleString() + " Libanex order(s) searched (read-only)";
+    poStat("", false);
+    poRender();
+  } catch(e){
+    if (token !== st.token) return;
+    poStat("Libanex lookup failed: " + e.message, false);
+  }
+}
+function poStat(msg, busy){
+  const s = $("poStat"), b = $("poBar");
+  if (s) s.textContent = msg || "";
+  if (b) b.classList.toggle("show", !!busy);
+}
+function poRawDiv(r){
+  return '<div class="po-raw">id=' + esc(r.order_id_pdf) + " · phone=" + esc(r.phone_raw) +
+    " · amount=" + r.amount + " · fees=" + r.fees + " · paid_lbp=" + r.paid_lbp +
+    " · paid_usd=" + r.paid_usd + " · " + esc(r.date) + " " + esc(r.time || "") +
+    " · " + esc(r.status) + " ⎮ cells: " + esc(r.raw_cells) + "</div>";
+}
+function poClose(){
+  if (pdfOrderModal){ pdfOrderModal.remove(); pdfOrderModal = null; }
+  document.removeEventListener("keydown", poEsc);
+}
+function poEsc(ev){ if (ev.key === "Escape") poClose(); }
+function poRender(){
+  const st = poState;
+  if (!st) return;
+  const body = $("poBody");
+  if (!body) return;
+  if (!st.results){
+    body.innerHTML = st.rows ? '<div class="po-note">Parsed ' + st.rows.length + ' order row(s) — matching against Libanex…</div>' : "";
+    return;
+  }
+  const rows = st.rows, totals = st.totals || {}, results = st.results;
+  const nMatch = results.filter(x => x.res.match).length;
+  const nMulti = results.filter(x => x.res.multi).length;
+  const nMiss = results.filter(x => x.res.miss).length;
+  const nSkip = results.filter(x => x.res.skip).length;
+  const sumPaid = rows.reduce((a, r) => a + (isNaN(r.paid_usd) ? 0 : r.paid_usd), 0);
+  const rowsOk = totals.total_orders == null || totals.total_orders === rows.length;
+  const paidOk = totals.header_usd == null || Math.abs(sumPaid - totals.header_usd) < 0.02;
+
+  let h = '<div class="po-sum">' +
+    '<span class="chip ' + (rowsOk ? "ok" : "warn") + '">Extracted <b>' + rows.length + "</b> rows" +
+      (totals.total_orders != null ? " · PDF states " + totals.total_orders : "") + "</span>" +
+    '<span class="chip ' + (paidOk ? "ok" : "warn") + '">Paid USD Σ <b>' + poMoneyN(sumPaid) + "</b>" +
+      (totals.header_usd != null ? " · PDF header " + poMoneyN(totals.header_usd) : "") + "</span>" +
+    '<span class="chip ok">Matched <b>' + nMatch + "</b>" + (nMulti ? " (" + nMulti + " multi)" : "") + "</span>" +
+    '<span class="chip bad">Not found <b>' + nMiss + "</b></span>" +
+    (nSkip ? '<span class="chip warn">Skipped cancelled <b>' + nSkip + "</b></span>" : "") +
+    "</div>" +
+    '<div class="po-note">' + esc(st.range || "") + " · amount rule: PDF <b>Amount USD</b> ↔ Libanex <b>amount</b> · phone = last-6 + prefix (961 stripped, spaces ignored)</div>";
+
+  /* ── matched ── */
+  h += '<div class="po-sec">Matched — PDF row ⇄ Libanex order (' + nMatch + ")</div>";
+  h += '<table class="po-table"><thead><tr><th>PDF order</th><th>Phone</th><th>Date</th>' +
+       '<th class="num">Amount $</th><th class="num">Fees $</th><th class="num">Paid $</th><th>Status</th><th></th><th>Libanex order</th></tr></thead><tbody>';
+  for (const x of results){
+    if (!x.res.match) continue;
+    const r = x.row, res = x.res;
+    const lx = res.match.map(c =>
+      '<div><b>' + esc(c.order_id) + "</b> · " + esc(c.tel_number) + " · <b>$" + poMoneyN(c.amount) + "</b> · " +
+      esc(c.location || "?") + "/" + esc(c.fin_status || "?") + " · " + esc(fmtDate(c.date_rcvd)) +
+      (isNull(c.customer) ? "" : " · " + esc(String(c.customer).replace(/\s+/g, " "))) + "</div>").join("");
+    h += '<tr' + (res.multi ? ' class="multi"' : "") + ">" +
+      "<td><b>" + esc(r.order_id_pdf || "—") + "</b>" + poRawDiv(r) + "</td>" +
+      "<td>" + esc(r.phone_raw) + "</td>" +
+      "<td>" + esc(r.date) + "</td>" +
+      '<td class="num">' + poMoney(r.amount) + "</td>" +
+      '<td class="num">' + poMoney(r.fees) + "</td>" +
+      '<td class="num">' + poMoney(r.paid_usd) + "</td>" +
+      "<td>" + esc(r.status || "—") + "</td>" +
+      '<td class="po-arrow">⇄</td>' +
+      "<td>" + lx +
+        (res.multi ? ' <span class="dtag">' + res.match.length + " candidates — verify manually</span>" : "") +
+        (res.priceRejects ? ' <span class="dtag">+' + res.priceRejects + " phone-only, other amounts</span>" : "") + "</td></tr>";
+  }
+  h += "</tbody></table>";
+
+  /* ── missed ── */
+  h += '<div class="po-sec">Not found in Libanex (' + nMiss + ")</div>";
+  h += '<table class="po-table"><thead><tr><th>PDF order</th><th>Phone</th><th>Date</th>' +
+       '<th class="num">Amount $</th><th class="num">Paid $</th><th>Status</th><th>Why</th></tr></thead><tbody>';
+  for (const x of results){
+    if (!x.res.miss) continue;
+    const r = x.row;
+    h += "<tr><td><b>" + esc(r.order_id_pdf || "—") + "</b>" + poRawDiv(r) + "</td>" +
+      "<td>" + esc(r.phone_raw) + "</td><td>" + esc(r.date) + "</td>" +
+      '<td class="num">' + poMoney(r.amount) + '</td><td class="num">' + poMoney(r.paid_usd) + "</td>" +
+      "<td>" + esc(r.status || "—") + "</td><td>" + esc(x.res.miss) + "</td></tr>";
+  }
+  h += "</tbody></table>";
+
+  /* ── skipped cancels ── */
+  if (nSkip){
+    h += '<div class="po-sec">Skipped — cancelled, $0 fees (' + nSkip + ")</div>" +
+      '<div class="po-note">' + results.filter(x => x.res.skip).map(x =>
+        "<b>" + esc(x.row.order_id_pdf || "?") + "</b> " + esc(x.row.phone_raw)).join(" · ") + "</div>";
+  }
+  body.innerHTML = h;
+}
+function poExportCsv(){
+  const st = poState;
+  if (!st || !st.results) return;
+  const q = v => '"' + String(v ?? "").replace(/"/g, '""') + '"';
+  const lines = [["list","pdf_order_id","pdf_phone","pdf_date","pdf_amount_usd","pdf_fees_usd","pdf_paid_usd","pdf_status",
+    "libanex_order_id","libanex_tel","libanex_amount","libanex_customer","libanex_date","libanex_location","libanex_fin_status","note"].join(",")];
+  for (const { row: r, res } of st.results){
+    const base = [r.order_id_pdf, r.phone_raw, r.date, r.amount, r.fees, r.paid_usd, r.status];
+    if (res.skip) lines.push(["skipped", ...base, "", "", "", "", "", "", "", res.skip].map(q).join(","));
+    else if (res.miss) lines.push(["missed", ...base, "", "", "", "", "", "", "", res.miss].map(q).join(","));
+    else for (const c of res.match) lines.push([res.multi ? "matched-multi" : "matched", ...base,
+      c.order_id, c.tel_number, c.amount, String(c.customer ?? "").replace(/\s+/g, " "), c.date_rcvd, c.location, c.fin_status,
+      res.multi ? res.match.length + " candidates" : ""].map(q).join(","));
+  }
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([lines.join("\n")], {type:"text/csv"}));
+  a.download = "pdf_order_match_" + String(st.fileName || "report").replace(/[^\w.-]+/g, "_") + ".csv";
+  a.click();
+}
+function openPdfOrderModal(fileName){
+  poClose();
+  poState = { fileName, rows: null, totals: null, results: null, candCache: {}, token: 0 };
+  pdfOrderModal = document.createElement("div");
+  pdfOrderModal.id = "pdfOrderModal";
+  pdfOrderModal.innerHTML =
+    '<div class="dbox">' +
+      '<div class="dhead">📄 PDF Order Matcher — ' + esc(fileName) + "</div>" +
+      '<div class="dstat" id="poStat">Reading PDF…</div>' +
+      '<div class="progress show" id="poBar"><i></i></div>' +
+      '<div id="poBody"></div>' +
+      '<div class="dbtns">' +
+        '<label class="rowsSel">Libanex date pad <select id="poPad">' +
+          '<option value="0">±0 d</option><option value="1">±1 d</option><option value="3">±3 d</option><option value="7">±7 d</option>' +
+        "</select></label>" +
+        '<label class="stage-opt"><input type="checkbox" id="poRawChk"> show raw extracted cells</label>' +
+        '<button class="btn ghost" id="poReparseBtn" title="Re-run the PDF extraction (e.g. after a library fix)">↻ Re-parse PDF</button>' +
+        '<button class="btn ghost" id="poCsvBtn">⬇ Export CSV</button>' +
+        '<span class="spacer"></span>' +
+        '<button class="btn ghost" id="poCloseBtn">Close</button>' +
+      "</div>" +
+      '<div class="po-note">Read-only: this feature only ever <b>reads</b> Libanex orders (GET orders.php) — nothing is written.</div>' +
+    "</div>";
+  document.body.appendChild(pdfOrderModal);
+  document.addEventListener("keydown", poEsc);
+  $("poCloseBtn").addEventListener("click", poClose);
+  $("poCsvBtn").addEventListener("click", poExportCsv);
+  $("poRawChk").addEventListener("change", e => pdfOrderModal.classList.toggle("showraw", e.target.checked));
+  $("poPad").addEventListener("change", () => poRunMatch());
+  $("poReparseBtn").addEventListener("click", () => poExtractAndMatch());
+}
+/* parse the kept PDF buffer and re-run the whole match (used on import and
+   by the Re-parse button) */
+async function poExtractAndMatch(){
+  const st = poState;
+  const lib = window.pdfjsLib;
+  if (!st || !st.buf || !lib || !window.PdfOrderParser) return;
+  try {
+    poStat("Reading PDF…", true);
+    const doc = await lib.getDocument({ data: new Uint8Array(st.buf) }).promise;
+    poStat("Extracting text from " + doc.numPages + " page(s)…", true);
+    const parsed = await window.PdfOrderParser.parseDocument(doc);
+    if (poState !== st) return;
+    if (!parsed.rows.length){
+      poStat("No order rows found — is this a Najdi Group “Paid Orders” report?", false);
+      poRender();
+      return;
+    }
+    st.rows = parsed.rows;
+    st.totals = parsed.totals;
+    st.results = null;
+    poRender();
+    await poRunMatch();
+  } catch(e){
+    if (poState !== st) return;
+    poStat("Import failed: " + (e && e.message ? e.message : e), false);
+  }
+}
+$("importPdfBtn").addEventListener("click", () => $("importPdfInput").click());
+$("importPdfInput").addEventListener("change", ev => {
+  const f = ev.target.files && ev.target.files[0];
+  ev.target.value = "";
+  if (!f) return;
+  const lib = window.pdfjsLib;
+  if (!lib || !window.PdfOrderParser){
+    showErr("PDF reader libraries failed to load (lib/pdf.min.js, lib/pdf-order-parser.js) — check your connection and reload.");
+    return;
+  }
+  if (!lib.GlobalWorkerOptions.workerSrc) lib.GlobalWorkerOptions.workerSrc = "lib/pdf.worker.min.js";
+  clearErr();
+  openPdfOrderModal(f.name);
+  f.arrayBuffer().then(buf => {
+    if (poState) poState.buf = buf;
+    return poExtractAndMatch();
+  }).catch(e => poStat("Import failed: " + (e && e.message ? e.message : e), false));
+});
+</script>
+</body>
+</html>
